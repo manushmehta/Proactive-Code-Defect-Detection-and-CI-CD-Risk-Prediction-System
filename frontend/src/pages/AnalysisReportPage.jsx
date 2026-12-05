@@ -1,0 +1,1427 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useParams, Link } from 'react-router-dom';
+import {
+  ShieldCheck,
+  AlertTriangle,
+  AlertCircle,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  Cpu,
+  Layers,
+  SearchCode,
+  BarChart3,
+  Lightbulb,
+  FileCode,
+  GitBranch,
+  GitCommit,
+  RefreshCw,
+  ExternalLink,
+  Filter,
+  Search,
+  Check,
+  HelpCircle,
+  ChevronDown,
+  ChevronUp,
+  Sparkles,
+  Code2,
+  X,
+  Loader2,
+  Zap,
+} from 'lucide-react';
+import { getAnalysisReport, generateAutoFix, getLLMStatus } from '../api/client';
+import StatusBadge from '../components/StatusBadge';
+import LoadingSpinner from '../components/LoadingSpinner';
+import PatchCommitter from '../components/PatchCommitter';
+
+export const AnalysisReportPage = () => {
+  const { runId } = useParams();
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [polling, setPolling] = useState(false);
+  const [error, setError] = useState('');
+  const [activeTab, setActiveTab] = useState('recommendations');
+
+  // Filters for Static Analysis findings
+  const [findingSearch, setFindingSearch] = useState('');
+  const [toolFilter, setToolFilter] = useState('all');
+  const [severityFilter, setSeverityFilter] = useState('all');
+
+  // Recommendation filter
+  const [recSourceFilter, setRecSourceFilter] = useState('all');
+  const [recPriorityFilter, setRecPriorityFilter] = useState('all');
+
+  // LLM Auto-Fix state
+  const [llmStatus, setLlmStatus] = useState(null); // { available, provider } | null
+  const [autofixStates, setAutofixStates] = useState({}); // { [findingId]: { loading, open, result, error } }
+
+  const pollIntervalRef = useRef(null);
+
+  const fetchReport = async (isInitial = false) => {
+    try {
+      if (isInitial) setLoading(true);
+      const data = await getAnalysisReport(runId);
+      setReport(data);
+
+      const isFinished = ['completed', 'failed', 'success', 'partial', 'error'].includes(data.status);
+      if (isFinished) {
+        setPolling(false);
+        if (pollIntervalRef.current) {
+          clearInterval(pollIntervalRef.current);
+          pollIntervalRef.current = null;
+        }
+      } else {
+        setPolling(true);
+      }
+    } catch (err) {
+      console.error('Failed to load analysis report:', err);
+      setError(
+        err.response?.data?.detail ||
+        'Could not load analysis report. Please verify the analysis ID.'
+      );
+      setPolling(false);
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
+      }
+    } finally {
+      if (isInitial) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchReport(true);
+
+    pollIntervalRef.current = setInterval(() => {
+      fetchReport(false);
+    }, 2500);
+
+    return () => {
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+      }
+    };
+  }, [runId]);
+
+  // Check LLM availability once on mount
+  useEffect(() => {
+    getLLMStatus()
+      .then((data) => setLlmStatus(data))
+      .catch(() => setLlmStatus({ available: false, provider: 'none' }));
+  }, []);
+
+  // Helper: trigger LLM auto-fix for a finding
+  const handleAutoFix = async (finding, defectCtx) => {
+    const id = finding.id;
+    setAutofixStates((prev) => ({ ...prev, [id]: { loading: true, open: true, result: null, error: null } }));
+    try {
+      const payload = {
+        finding_id: id,
+        tool: finding.tool,
+        rule_id: finding.rule,
+        message: finding.message,
+        file_path: finding.file,
+        line_number: finding.line,
+        severity: finding.severity,
+        defect_probability: defectCtx?.probability,
+        risk_category: defectCtx?.risk_category || 'unknown',
+        shap_top_features: (defectCtx?.top_features || []).map((f) =>
+          typeof f === 'object' ? f : { feature: String(f), value: 0 }
+        ),
+      };
+      const result = await generateAutoFix(payload);
+      setAutofixStates((prev) => ({ ...prev, [id]: { loading: false, open: true, result, error: null } }));
+    } catch (err) {
+      const msg = err.response?.data?.detail || err.message || 'LLM request failed';
+      setAutofixStates((prev) => ({ ...prev, [id]: { loading: false, open: true, result: null, error: msg } }));
+    }
+  };
+
+  const closeAutoFix = (id) =>
+    setAutofixStates((prev) => ({ ...prev, [id]: { ...prev[id], open: false } }));
+
+  if (loading) {
+    return (
+      <div className="min-h-[50vh] flex items-center justify-center">
+        <LoadingSpinner size="lg" text="Retrieving analysis report..." />
+      </div>
+    );
+  }
+
+  if (error || !report) {
+    return (
+      <div className="max-w-2xl mx-auto py-12 text-center space-y-4">
+        <div className="w-14 h-14 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto">
+          <AlertCircle className="w-8 h-8" />
+        </div>
+        <h2 className="text-2xl font-bold text-slate-900">Analysis Report Error</h2>
+        <p className="text-slate-600 text-sm">{error || 'Report could not be found.'}</p>
+        <Link
+          to="/dashboard"
+          className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold"
+        >
+          Return to Dashboard
+        </Link>
+      </div>
+    );
+  }
+
+  const isRunning = report.status === 'running' || report.status === 'pending';
+
+  // Extract static analysis data
+  const staticData = report.static_analysis || {};
+  const staticSummary = staticData.summary || {};
+  const lintFindings = staticData.linting?.findings || [];
+  const typeFindings = staticData.type_checking?.findings || [];
+  const securityFindings = staticData.security?.findings || [];
+  const astErrors = staticData.ast_analysis?.summary?.syntax_errors_details || [];
+  const metricsData = staticData.metrics || {};
+  const gitChanges = staticData.git_changes;
+
+  // Unify findings into a normalized list
+  const unifiedFindings = [
+    ...astErrors.map((item, idx) => ({
+      id: `ast-${idx}`,
+      tool: 'AST Syntax',
+      file: item.file || 'Unknown',
+      line: item.line || 1,
+      rule: 'SYNTAX_ERROR',
+      message: item.error || item.message || 'Syntax parsing error',
+      severity: 'critical',
+    })),
+    ...securityFindings.map((item, idx) => ({
+      id: `bandit-${idx}`,
+      tool: 'Bandit Security',
+      file: item.file || item.filename || 'Unknown',
+      line: item.line || item.line_number || 1,
+      rule: item.rule_id || item.test_id || 'SECURITY',
+      message: item.message || item.issue_text || '',
+      severity: (item.severity || item.issue_severity || 'medium').toLowerCase(),
+    })),
+    ...typeFindings.map((item, idx) => ({
+      id: `mypy-${idx}`,
+      tool: 'Mypy Types',
+      file: item.file || 'Unknown',
+      line: item.line || 1,
+      rule: item.code || item.error_code || 'TYPE_CHECK',
+      message: item.message || '',
+      severity: item.severity === 'error' ? 'high' : 'medium',
+    })),
+    ...lintFindings.map((item, idx) => ({
+      id: `ruff-${idx}`,
+      tool: 'Ruff Linter',
+      file: item.file || item.filename || 'Unknown',
+      line: item.line || item.location?.row || 1,
+      rule: item.rule_id || item.code || 'LINT',
+      message: item.message || '',
+      severity: (item.severity || 'warning').toLowerCase() === 'error' ? 'medium' : 'low',
+    })),
+  ];
+
+  // Filter unified findings
+  const filteredFindings = unifiedFindings.filter((f) => {
+    const matchesSearch =
+      findingSearch === '' ||
+      f.file.toLowerCase().includes(findingSearch.toLowerCase()) ||
+      f.message.toLowerCase().includes(findingSearch.toLowerCase()) ||
+      f.rule.toLowerCase().includes(findingSearch.toLowerCase());
+
+    const matchesTool = toolFilter === 'all' || f.tool.toLowerCase().includes(toolFilter.toLowerCase());
+    const matchesSeverity = severityFilter === 'all' || f.severity === severityFilter;
+
+    return matchesSearch && matchesTool && matchesSeverity;
+  });
+
+  // Extract ML predictions
+  const defectData = report.defect_prediction || {};
+  const cicdData = report.cicd_prediction || {};
+  const explainabilityData = report.explainability || {};
+  const recommendations = explainabilityData.recommendations || [];
+
+  // Filter recommendations
+  const filteredRecommendations = recommendations.filter((r) => {
+    const matchesSource = recSourceFilter === 'all' || r.source === recSourceFilter;
+    const matchesPriority = recPriorityFilter === 'all' || r.priority?.toLowerCase() === recPriorityFilter.toLowerCase();
+    return matchesSource && matchesPriority;
+  });
+
+  return (
+    <div className="space-y-8 pb-12">
+      {/* ─── Header ──────────────────────────────────────────────────────────── */}
+      <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-2xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-3">
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                {report.project_name}
+              </h1>
+              <StatusBadge status={report.status} />
+              {polling && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 animate-pulse border border-indigo-200">
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  Live Polling
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+              <span className="capitalize">
+                <strong>Mode:</strong> {report.analysis_mode || 'full'}
+              </span>
+              <span>•</span>
+              <span>
+                <strong>Started:</strong> {report.started_at ? new Date(report.started_at).toLocaleString() : '—'}
+              </span>
+              {report.duration_seconds !== null && report.duration_seconds !== undefined && (
+                <>
+                  <span>•</span>
+                  <span>
+                    <strong>Duration:</strong> {report.duration_seconds.toFixed(1)}s
+                  </span>
+                </>
+              )}
+              {report.git_url && (
+                <>
+                  <span>•</span>
+                  <span className="font-mono">{report.git_url}</span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <button
+            onClick={() => fetchReport(false)}
+            className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Refresh</span>
+          </button>
+        </div>
+
+        {/* Revision info if compare mode */}
+        {report.analysis_mode === 'compare' && (
+          <div className="p-3 bg-purple-50/70 border border-purple-200/80 rounded-xl flex items-center gap-4 text-xs text-purple-900 font-mono">
+            <div className="flex items-center gap-1.5">
+              <GitCommit className="w-4 h-4 text-purple-600" />
+              <span>Base: {report.base_commit || 'HEAD~1'}</span>
+            </div>
+            <span>→</span>
+            <div className="flex items-center gap-1.5">
+              <GitCommit className="w-4 h-4 text-purple-600" />
+              <span>Head: {report.head_commit || 'HEAD'}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Module Status Indicators (4 Modules) */}
+        <div className="pt-2 border-t border-slate-100">
+          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2.5">
+            Pipeline Modules Status
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {[
+              { id: 'static_analysis', name: 'Static Analysis', icon: SearchCode },
+              { id: 'defect_prediction', name: 'Defect Prediction', icon: Cpu },
+              { id: 'cicd_prediction', name: 'CI/CD Risk', icon: BarChart3 },
+              { id: 'explainability', name: 'Explainability & Recs', icon: Lightbulb },
+            ].map((mod) => {
+              const raw = report.module_statuses?.[mod.id];
+              // Backend returns either a string or an object like {status: "...", error: "..."}
+              const modStatus = typeof raw === 'object' && raw !== null
+                ? (raw.status || 'unavailable')
+                : (raw || (isRunning ? 'pending' : 'unavailable'));
+              const modError = typeof raw === 'object' && raw !== null ? raw.error : null;
+              const Icon = mod.icon;
+              return (
+                <div
+                  key={mod.id}
+                  className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-between"
+                  title={modError || ''}
+                >
+                  <div className="flex items-center gap-2">
+                    <Icon className="w-4 h-4 text-slate-500" />
+                    <span className="text-xs font-semibold text-slate-700">{mod.name}</span>
+                  </div>
+                  <StatusBadge status={modStatus} className="text-[10px] py-0.5 px-2" />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Global Errors if any */}
+        {report.errors && report.errors.length > 0 && (
+          <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl space-y-1 text-xs text-rose-700">
+            <div className="font-bold flex items-center gap-1.5">
+              <AlertCircle className="w-4 h-4" /> Pipeline Alerts:
+            </div>
+            <ul className="list-disc list-inside space-y-0.5 pl-1">
+              {report.errors.map((err, i) => (
+                <li key={i}>{err}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+
+      {/* ─── Navigation Tabs ─────────────────────────────────────────────────── */}
+      <div className="border-b border-slate-200">
+        <nav className="flex space-x-6 overflow-x-auto pb-1" aria-label="Tabs">
+          {[
+            {
+              id: 'recommendations',
+              name: 'Recommendations',
+              count: recommendations.length,
+              icon: Lightbulb,
+            },
+            {
+              id: 'static',
+              name: 'Static Analysis',
+              count: unifiedFindings.length,
+              icon: SearchCode,
+            },
+            {
+              id: 'defect',
+              name: 'Defect Prediction',
+              badge: defectData?.risk_category,
+              icon: Cpu,
+            },
+            {
+              id: 'cicd',
+              name: 'CI/CD Failure Prediction',
+              badge: cicdData?.risk_category,
+              icon: BarChart3,
+            },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`py-3 px-1 border-b-2 font-semibold text-sm whitespace-nowrap flex items-center gap-2 transition-all ${
+                  active
+                    ? 'border-indigo-600 text-indigo-600'
+                    : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+                }`}
+              >
+                <Icon className={`w-4 h-4 ${active ? 'text-indigo-600' : 'text-slate-400'}`} />
+                <span>{tab.name}</span>
+                {tab.count !== undefined && (
+                  <span
+                    className={`ml-1 px-2 py-0.5 rounded-full text-xs font-bold ${
+                      active ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                )}
+                {tab.badge && (
+                  <StatusBadge
+                    status={tab.badge}
+                    type="risk"
+                    className="ml-1 text-[10px] py-0 px-1.5"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* ─── Tab 1: Recommendations ─────────────────────────────────────────── */}
+      {activeTab === 'recommendations' && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Actionable Remediation Guidance</h2>
+              <p className="text-xs text-slate-500">
+                Prioritized recommendations derived from multi-engine static scanning and explainable ML features.
+              </p>
+            </div>
+
+            {/* Filter controls */}
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={recSourceFilter}
+                onChange={(e) => setRecSourceFilter(e.target.value)}
+                className="text-xs px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              >
+                <option value="all">All Sources</option>
+                <option value="static_analysis">Static Analysis</option>
+                <option value="defect_prediction">Defect Prediction</option>
+                <option value="cicd_prediction">CI/CD Prediction</option>
+              </select>
+
+              <select
+                value={recPriorityFilter}
+                onChange={(e) => setRecPriorityFilter(e.target.value)}
+                className="text-xs px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              >
+                <option value="all">All Priorities</option>
+                <option value="critical">Critical</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+          </div>
+
+          {filteredRecommendations.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-3">
+              <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-6 h-6" />
+              </div>
+              <h3 className="text-base font-bold text-slate-800">
+                {recommendations.length === 0
+                  ? 'No critical recommendations generated'
+                  : 'No recommendations matching selected filter'}
+              </h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                {recommendations.length === 0
+                  ? 'The pipeline detected no high-priority anomalies, or the explainability engine completed with zero alerts.'
+                  : 'Adjust your priority or source filter criteria above to see other recommendations.'}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredRecommendations.map((rec, idx) => {
+                const recId = `rec-${idx}`;
+                const fixState = autofixStates[recId] || {};
+
+                // Extract the first usable finding from evidence for AI Fix
+                const firstEvidence = rec.evidence?.[0];
+                const evidenceFinding = firstEvidence
+                  ? typeof firstEvidence === 'string'
+                    ? (() => { try { return JSON.parse(firstEvidence); } catch { return null; } })()
+                    : firstEvidence
+                  : null;
+
+                // Only show AI Fix for static analysis recs with a parseable finding
+                const canAIFix = llmStatus?.available && rec.source === 'static_analysis' && evidenceFinding;
+
+                const recFinding = evidenceFinding
+                  ? {
+                      id: recId,
+                      tool: evidenceFinding.tool || 'Static Analysis',
+                      rule: evidenceFinding.rule_id || evidenceFinding.test_id || evidenceFinding.code || rec.rule_id || 'UNKNOWN',
+                      message: evidenceFinding.message || evidenceFinding.issue_text || rec.description || '',
+                      file: evidenceFinding.file || evidenceFinding.filename || rec.file_path || '',
+                      line: evidenceFinding.line || evidenceFinding.line_number || rec.line_number || 1,
+                      severity: (evidenceFinding.severity || evidenceFinding.issue_severity || rec.priority || 'medium').toLowerCase(),
+                    }
+                  : {
+                      id: recId,
+                      tool: 'Static Analysis',
+                      rule: rec.rule_id || 'UNKNOWN',
+                      message: rec.description || '',
+                      file: rec.file_path || '',
+                      line: rec.line_number || 1,
+                      severity: (rec.priority || 'medium').toLowerCase(),
+                    };
+
+                const handleRecAIFix = () => {
+                  if (fixState.open) {
+                    closeAutoFix(recId);
+                    return;
+                  }
+                  handleAutoFix(recFinding, {
+                    probability: defectData.probability,
+                    risk_category: defectData.risk_category,
+                    top_features: defectData.explanation?.top_features,
+                  });
+                };
+
+                return (
+                  <div
+                    key={idx}
+                    className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs hover:border-slate-300 transition-all"
+                  >
+                    <div className="p-6 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <StatusBadge status={rec.priority} type="priority" />
+                          <span className="text-xs font-mono uppercase px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold">
+                            {rec.source?.replace('_', ' ')}
+                          </span>
+                          {rec.category && (
+                            <span className="text-xs text-slate-500">
+                              Category: <span className="font-semibold text-slate-700">{rec.category}</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {(rec.file_path || rec.rule_id) && (
+                            <div className="text-xs font-mono text-slate-500 flex items-center gap-2">
+                              {rec.file_path && (
+                                <span className="truncate max-w-xs" title={rec.file_path}>
+                                  {rec.file_path}
+                                  {rec.line_number ? `:${rec.line_number}` : ''}
+                                </span>
+                              )}
+                              {rec.rule_id && (
+                                <span className="bg-slate-100 px-1.5 py-0.5 rounded text-[11px] text-slate-600">
+                                  {rec.rule_id}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* AI Fix button on recommendation card */}
+                          {canAIFix && (
+                            <button
+                              onClick={handleRecAIFix}
+                              disabled={fixState.loading}
+                              title="Get SHAP-informed AI fix for this finding"
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                                fixState.open
+                                  ? 'bg-violet-100 text-violet-700 hover:bg-violet-200'
+                                  : 'bg-violet-600 text-white hover:bg-violet-700'
+                              } disabled:opacity-60`}
+                            >
+                              {fixState.loading
+                                ? <Loader2 className="w-3 h-3 animate-spin" />
+                                : <Sparkles className="w-3 h-3" />}
+                              {fixState.loading ? 'Thinking…' : fixState.open ? 'Hide AI Fix' : '✨ AI Fix'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div>
+                        <h3 className="text-base font-bold text-slate-900">{rec.title}</h3>
+                        <p className="text-sm text-slate-600 mt-1 leading-relaxed">{rec.description}</p>
+                      </div>
+
+                      <div className="p-3.5 bg-indigo-50/60 border border-indigo-100 rounded-xl space-y-1">
+                        <div className="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
+                          <Lightbulb className="w-4 h-4 text-indigo-600" />
+                          <span>Recommended Action</span>
+                        </div>
+                        <p className="text-xs text-indigo-950 font-medium leading-relaxed">{rec.action}</p>
+                      </div>
+
+                      {rec.evidence && rec.evidence.length > 0 && (
+                        <div className="pt-2 border-t border-slate-100">
+                          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                            Supporting Evidence:
+                          </div>
+                          <div className="flex flex-wrap gap-2 text-xs font-mono text-slate-600">
+                            {rec.evidence.map((ev, i) => (
+                              <span key={i} className="px-2 py-1 bg-slate-50 rounded border border-slate-200">
+                                {typeof ev === 'object' ? JSON.stringify(ev) : String(ev)}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* ── AI Fix expandable panel ── */}
+                    {fixState.open && (
+                      <div className="border-t border-violet-100 rounded-b-2xl overflow-hidden">
+                        <div className="flex items-center justify-between px-6 py-2.5 bg-violet-50 border-b border-violet-100">
+                          <span className="flex items-center gap-1.5 text-[11px] font-bold text-violet-800">
+                            <Sparkles className="w-3.5 h-3.5" />
+                            SHAP-Informed AI Fix
+                            <span className="ml-1 px-1.5 py-0.5 rounded bg-violet-200 text-violet-700 text-[10px]">
+                              {llmStatus?.provider || 'Gemini'}
+                            </span>
+                          </span>
+                          <button onClick={() => closeAutoFix(recId)} className="text-violet-400 hover:text-violet-700">
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="px-6 py-4 bg-violet-50/30 space-y-4 text-xs">
+                          {fixState.loading && (
+                            <div className="flex items-center gap-2 text-violet-700">
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                              Generating SHAP-informed fix suggestion…
+                            </div>
+                          )}
+
+                          {fixState.result?.success === false && fixState.result?.error && (
+                            <div className="flex items-start gap-2 text-rose-700 bg-rose-50 rounded-lg p-3">
+                              <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                              <div>
+                                <p className="font-semibold">AI Fix Error</p>
+                                <p className="mt-0.5 text-rose-600">{fixState.result.error}</p>
+                              </div>
+                            </div>
+                          )}
+
+                          {fixState.error && (
+                            <div className="flex items-start gap-2 text-rose-700 bg-rose-50 rounded-lg p-3">
+                              <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                              <div>
+                                <p className="font-semibold">Error</p>
+                                <p className="mt-0.5">{fixState.error}</p>
+                              </div>
+                            </div>
+                          )}
+
+                          {fixState.result?.explanation && (
+                            <div className="space-y-1">
+                              <p className="font-bold text-slate-800 flex items-center gap-1.5">
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+                                Why This Is Problematic
+                              </p>
+                              <p className="text-slate-600 leading-relaxed pl-5">{fixState.result.explanation}</p>
+                            </div>
+                          )}
+
+                          {fixState.result?.fixed_code && (
+                            <div className="space-y-1">
+                              <p className="font-bold text-slate-800 flex items-center gap-1.5">
+                                <Code2 className="w-3.5 h-3.5 text-emerald-600" />
+                                Suggested Fix
+                              </p>
+                              <pre className="bg-slate-900 text-emerald-300 rounded-lg p-4 text-[11px] leading-relaxed overflow-x-auto font-mono whitespace-pre-wrap">
+                                {fixState.result.fixed_code}
+                              </pre>
+                            </div>
+                          )}
+
+                          {fixState.result?.risk_reduction_rationale && (
+                            <div className="space-y-1">
+                              <p className="font-bold text-slate-800 flex items-center gap-1.5">
+                                <Zap className="w-3.5 h-3.5 text-violet-600" />
+                                Why This Reduces Defect Risk
+                              </p>
+                              <p className="text-slate-600 leading-relaxed pl-5">{fixState.result.risk_reduction_rationale}</p>
+                            </div>
+                          )}
+
+                          {fixState.result?.shap_informed && (
+                            <div className="flex items-center gap-2 pt-1">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 text-[10px] font-semibold">
+                                <Sparkles className="w-2.5 h-2.5" />
+                                SHAP-informed
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                Fix generated with awareness of ML defect risk features
+                              </span>
+                            </div>
+                          )}
+
+                          {/* One-Click Patch Committer to GitHub */}
+                          {fixState.result?.fixed_code && (
+                            <PatchCommitter
+                              filePath={recFinding.file}
+                              fixedCode={fixState.result.fixed_code}
+                              ruleId={recFinding.rule || rec.title || ''}
+                              repoUrl={report.git_url || ''}
+                              lineNumber={recFinding.line}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ─── Tab 2: Static Analysis ─────────────────────────────────────────── */}
+      {activeTab === 'static' && (
+        <div className="space-y-8">
+          {/* Summary Metric Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs">
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                Syntax Errors
+              </span>
+              <p className="text-2xl font-extrabold text-rose-600 mt-1">
+                {staticSummary.syntax_errors || astErrors.length || 0}
+              </p>
+              <span className="text-[11px] text-slate-400">AST parser failures</span>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs">
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                Security Issues
+              </span>
+              <p className="text-2xl font-extrabold text-orange-600 mt-1">
+                {staticSummary.security_issues?.total ?? securityFindings.length}
+              </p>
+              <span className="text-[11px] text-slate-400">
+                High: {staticSummary.security_issues?.high ?? 0} • Med: {staticSummary.security_issues?.medium ?? 0}
+              </span>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs">
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                Type Errors
+              </span>
+              <p className="text-2xl font-extrabold text-indigo-600 mt-1">
+                {staticSummary.type_issues ?? typeFindings.length}
+              </p>
+              <span className="text-[11px] text-slate-400">Mypy type inconsistencies</span>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs">
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                Lint Issues
+              </span>
+              <p className="text-2xl font-extrabold text-slate-700 mt-1">
+                {staticSummary.lint_issues ?? lintFindings.length}
+              </p>
+              <span className="text-[11px] text-slate-400">Ruff code style & hygiene</span>
+            </div>
+          </div>
+
+          {/* Git Changes Comparison (if compare mode) */}
+          {gitChanges && (
+            <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs space-y-3">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <GitBranch className="w-4 h-4 text-purple-600" />
+                <span>Revision Diff Summary</span>
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+                <div className="p-3 bg-slate-50 rounded-xl">
+                  <span className="text-slate-500">Files Changed</span>
+                  <p className="text-base font-bold text-slate-800">
+                    {gitChanges.files_changed?.length ?? gitChanges.churn?.files_changed_count ?? gitChanges.file_details?.length ?? 0}
+                  </p>
+                </div>
+                <div className="p-3 bg-slate-50 rounded-xl">
+                  <span className="text-slate-500">Insertions</span>
+                  <p className="text-base font-bold text-emerald-600">
+                    +{gitChanges.insertions ?? gitChanges.churn?.total_lines_added ?? 0}
+                  </p>
+                </div>
+                <div className="p-3 bg-slate-50 rounded-xl">
+                  <span className="text-slate-500">Deletions</span>
+                  <p className="text-base font-bold text-rose-600">
+                    -{gitChanges.deletions ?? gitChanges.churn?.total_lines_deleted ?? 0}
+                  </p>
+                </div>
+                <div className="p-3 bg-slate-50 rounded-xl">
+                  <span className="text-slate-500">Commits Ahead</span>
+                  <p className="text-base font-bold text-indigo-600">
+                    {gitChanges.commits_count ?? gitChanges.commits?.length ?? 1}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Findings Filter Bar */}
+          <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <SearchCode className="w-5 h-5 text-indigo-600" />
+                <span>Static Inspection Findings ({filteredFindings.length})</span>
+              </h3>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Search */}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                  <input
+                    type="text"
+                    value={findingSearch}
+                    onChange={(e) => setFindingSearch(e.target.value)}
+                    placeholder="Search message, file, or rule..."
+                    className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 w-48 sm:w-60"
+                  />
+                </div>
+
+                {/* Tool filter */}
+                <select
+                  value={toolFilter}
+                  onChange={(e) => setToolFilter(e.target.value)}
+                  className="text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none"
+                >
+                  <option value="all">All Tools</option>
+                  <option value="AST Syntax">AST Syntax</option>
+                  <option value="Bandit Security">Bandit Security</option>
+                  <option value="Mypy Types">Mypy Types</option>
+                  <option value="Ruff Linter">Ruff Linter</option>
+                </select>
+
+                {/* Severity filter */}
+                <select
+                  value={severityFilter}
+                  onChange={(e) => setSeverityFilter(e.target.value)}
+                  className="text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none"
+                >
+                  <option value="all">All Severities</option>
+                  <option value="critical">Critical</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Findings Table */}
+            {filteredFindings.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500 bg-slate-50/50 rounded-xl">
+                No findings match the selected criteria.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-100">
+                {/* LLM Status Banner */}
+                {llmStatus && (
+                  <div className={`px-4 py-2 flex items-center gap-2 text-[11px] font-medium border-b ${
+                    llmStatus.available
+                      ? 'bg-violet-50 text-violet-700 border-violet-100'
+                      : 'bg-amber-50 text-amber-700 border-amber-100'
+                  }`}>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {llmStatus.available
+                      ? `AI Auto-Fix powered by ${llmStatus.provider || 'Gemini'} — click ✨ on any finding`
+                      : 'AI Auto-Fix not configured — add GEMINI_API_KEY to .env to enable'}
+                  </div>
+                )}
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                    <tr>
+                      <th className="px-4 py-3">Tool</th>
+                      <th className="px-4 py-3">Severity</th>
+                      <th className="px-4 py-3">Location</th>
+                      <th className="px-4 py-3">Rule</th>
+                      <th className="px-4 py-3">Description</th>
+                      <th className="px-4 py-3 text-right">AI Fix</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredFindings.map((finding) => {
+                      const fixState = autofixStates[finding.id] || {};
+                      return (
+                        <React.Fragment key={finding.id}>
+                          <tr className="hover:bg-slate-50/70 transition-colors">
+                            <td className="px-4 py-3 font-semibold text-slate-700 whitespace-nowrap">
+                              {finding.tool}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <StatusBadge status={finding.severity} type="severity" className="text-[10px] py-0.5 px-2" />
+                            </td>
+                            <td className="px-4 py-3 font-mono text-[11px] text-slate-600 max-w-xs truncate" title={finding.file}>
+                              {finding.file}:{finding.line}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-[11px] font-semibold text-slate-700 whitespace-nowrap">
+                              {finding.rule}
+                            </td>
+                            <td className="px-4 py-3 text-slate-600 max-w-md">
+                              {finding.message}
+                            </td>
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              {llmStatus?.available ? (
+                                <button
+                                  onClick={() => {
+                                    if (fixState.open) {
+                                      closeAutoFix(finding.id);
+                                    } else {
+                                      handleAutoFix(finding, {
+                                        probability: defectData.probability,
+                                        risk_category: defectData.risk_category,
+                                        top_features: defectData.explanation?.top_features,
+                                      });
+                                    }
+                                  }}
+                                  disabled={fixState.loading}
+                                  title="Get SHAP-informed AI fix suggestion"
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                                    fixState.open
+                                      ? 'bg-violet-100 text-violet-700 hover:bg-violet-200'
+                                      : 'bg-violet-600 text-white hover:bg-violet-700'
+                                  } disabled:opacity-60`}
+                                >
+                                  {fixState.loading ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Sparkles className="w-3 h-3" />
+                                  )}
+                                  {fixState.loading ? 'Thinking…' : fixState.open ? 'Hide' : 'AI Fix'}
+                                </button>
+                              ) : (
+                                <span
+                                  title="Configure GEMINI_API_KEY in .env to enable AI fixes"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-400 cursor-not-allowed"
+                                >
+                                  <Sparkles className="w-3 h-3" />
+                                  AI Fix
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+
+                          {/* ── Expandable AI Fix Panel ── */}
+                          {fixState.open && (
+                            <tr>
+                              <td colSpan={6} className="px-4 pb-4 pt-0 bg-violet-50/40">
+                                <div className="border border-violet-200 rounded-xl overflow-hidden">
+                                  {/* Header */}
+                                  <div className="flex items-center justify-between px-4 py-2.5 bg-violet-100/70 border-b border-violet-200">
+                                    <span className="flex items-center gap-1.5 text-[11px] font-bold text-violet-800">
+                                      <Sparkles className="w-3.5 h-3.5" />
+                                      SHAP-Informed AI Fix — {finding.rule}
+                                      <span className="ml-2 px-1.5 py-0.5 rounded bg-violet-200 text-violet-700 text-[10px] font-semibold">
+                                        {llmStatus?.provider || 'Gemini'}
+                                      </span>
+                                    </span>
+                                    <button
+                                      onClick={() => closeAutoFix(finding.id)}
+                                      className="text-violet-500 hover:text-violet-800 transition-colors"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+
+                                  {fixState.loading && (
+                                    <div className="flex items-center gap-2 p-6 text-xs text-violet-700">
+                                      <Loader2 className="w-4 h-4 animate-spin" />
+                                      Generating SHAP-informed fix suggestion…
+                                    </div>
+                                  )}
+
+                                  {fixState.error && (
+                                    <div className="p-4 text-xs text-rose-700 bg-rose-50 flex items-start gap-2">
+                                      <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                                      <div>
+                                        <p className="font-semibold">LLM Error</p>
+                                        <p className="mt-0.5 text-rose-600">{fixState.error}</p>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {fixState.result && (
+                                    <div className="p-4 space-y-4 text-xs">
+                                      {/* Backend returned success:false — show its error */}
+                                      {fixState.result.success === false && fixState.result.error && (
+                                        <div className="flex items-start gap-2 text-rose-700 bg-rose-50 rounded-lg p-3">
+                                          <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                                          <div>
+                                            <p className="font-semibold">AI Fix Error</p>
+                                            <p className="mt-0.5 text-rose-600">{fixState.result.error}</p>
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      {/* Why problematic */}
+                                      {fixState.result.explanation && (
+                                        <div className="space-y-1">
+                                          <p className="font-bold text-slate-800 flex items-center gap-1.5">
+                                            <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+                                            Why This Is Problematic
+                                          </p>
+                                          <p className="text-slate-600 leading-relaxed pl-5">
+                                            {fixState.result.explanation}
+                                          </p>
+                                        </div>
+                                      )}
+
+                                      {/* Fixed code */}
+                                      {fixState.result.fixed_code && (
+                                        <div className="space-y-1">
+                                          <p className="font-bold text-slate-800 flex items-center gap-1.5">
+                                            <Code2 className="w-3.5 h-3.5 text-emerald-600" />
+                                            Suggested Fix
+                                          </p>
+                                          <pre className="bg-slate-900 text-emerald-300 rounded-lg p-4 text-[11px] leading-relaxed overflow-x-auto font-mono whitespace-pre-wrap">
+                                            {fixState.result.fixed_code}
+                                          </pre>
+                                        </div>
+                                      )}
+
+                                      {/* Risk rationale */}
+                                      {fixState.result.risk_reduction_rationale && (
+                                        <div className="space-y-1">
+                                          <p className="font-bold text-slate-800 flex items-center gap-1.5">
+                                            <Zap className="w-3.5 h-3.5 text-violet-600" />
+                                            Why This Reduces Defect Risk
+                                          </p>
+                                          <p className="text-slate-600 leading-relaxed pl-5">
+                                            {fixState.result.risk_reduction_rationale}
+                                          </p>
+                                        </div>
+                                      )}
+
+                                      {/* Fallback: show raw text if sections didn't parse */}
+                                      {fixState.result.success &&
+                                        !fixState.result.explanation &&
+                                        !fixState.result.fixed_code && (
+                                        <div className="space-y-1">
+                                          <p className="font-bold text-slate-800 flex items-center gap-1.5">
+                                            <Sparkles className="w-3.5 h-3.5 text-violet-600" />
+                                            AI Suggestion
+                                          </p>
+                                          <p className="text-slate-600 leading-relaxed whitespace-pre-wrap">
+                                            {fixState.result.model_used
+                                              ? 'Response received but sections could not be parsed. Please retry.'
+                                              : 'No content returned.'}
+                                          </p>
+                                        </div>
+                                      )}
+
+                                      {/* SHAP badge */}
+                                      {fixState.result.shap_informed && (
+                                        <div className="flex items-center gap-2 pt-1">
+                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 text-[10px] font-semibold">
+                                            <Sparkles className="w-2.5 h-2.5" />
+                                            SHAP-informed
+                                          </span>
+                                          <span className="text-[10px] text-slate-400">
+                                            Fix generated with awareness of ML defect risk features
+                                          </span>
+                                        </div>
+                                      )}
+
+                                      {/* One-Click Patch Committer to GitHub */}
+                                      {fixState.result?.fixed_code && (
+                                        <PatchCommitter
+                                          filePath={finding.file || ''}
+                                          fixedCode={fixState.result.fixed_code}
+                                          ruleId={finding.rule || ''}
+                                          repoUrl={report.git_url || ''}
+                                          lineNumber={finding.line || null}
+                                        />
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Complexity Metrics Table (Radon) */}
+          {metricsData.files && Object.keys(metricsData.files).length > 0 && (
+            <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs space-y-4">
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Layers className="w-5 h-5 text-indigo-600" />
+                <span>Code Complexity & Maintainability Metrics (Radon)</span>
+              </h3>
+
+              <div className="overflow-x-auto rounded-xl border border-slate-100">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                    <tr>
+                      <th className="px-4 py-3">File</th>
+                      <th className="px-4 py-3">LOC</th>
+                      <th className="px-4 py-3">Avg Complexity</th>
+                      <th className="px-4 py-3">Max Complexity</th>
+                      <th className="px-4 py-3">Maintainability Index</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {Object.entries(metricsData.files).map(([fileName, met]) => (
+                      <tr key={fileName} className="hover:bg-slate-50/70 transition-colors font-mono">
+                        <td className="px-4 py-3 font-semibold text-slate-800 truncate max-w-xs" title={fileName}>
+                          {fileName}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">{met.loc ?? met.sloc ?? '—'}</td>
+                        <td className="px-4 py-3 text-slate-600">{met.complexity_avg ?? met.average_complexity ?? '—'}</td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                              (met.complexity_max || 0) > 10
+                                ? 'bg-rose-50 text-rose-700'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {met.complexity_max ?? met.max_complexity ?? '—'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                              (met.maintainability_index || 100) < 65
+                                ? 'bg-amber-50 text-amber-700'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {typeof met.maintainability_index === 'number'
+                              ? met.maintainability_index.toFixed(1)
+                              : '—'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ─── Tab 3: Defect Prediction ───────────────────────────────────────── */}
+      {activeTab === 'defect' && (
+        <div className="space-y-6">
+          <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-2xs space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+              <div>
+                <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+                  <Cpu className="w-5 h-5 text-indigo-600" />
+                  <span>Defect Risk Prediction</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  ML model estimate of latent bug probability within this repository commit.
+                </p>
+              </div>
+
+              <StatusBadge status={defectData.risk_category || 'unavailable'} type="risk" />
+            </div>
+
+            {defectData.probability === null || defectData.probability === undefined ? (
+              <div className="p-8 text-center space-y-3 bg-slate-50/70 rounded-2xl border border-dashed border-slate-200">
+                <HelpCircle className="w-10 h-10 text-slate-400 mx-auto" />
+                <h3 className="text-base font-semibold text-slate-800">
+                  Defect Prediction Unavailable
+                </h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  {defectData.error ||
+                    'Model weights have not been trained or extracted project features were insufficient to perform inference.'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-8">
+                {/* Risk Gauge & Summary */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
+                  <div className="p-6 bg-slate-50/80 rounded-2xl border border-slate-200/70 text-center space-y-2">
+                    <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                      Predicted Defect Likelihood
+                    </span>
+                    <div className="text-4xl sm:text-5xl font-extrabold text-slate-900 tracking-tight">
+                      {defectData.probability > 0 && defectData.probability < 0.001
+                        ? '< 0.1%'
+                        : `${((defectData.probability || 0) * 100).toFixed(1)}%`}
+                    </div>
+                    <div className="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden mt-2">
+                      <div
+                        className={`h-2.5 rounded-full ${
+                          defectData.probability > 0.7
+                            ? 'bg-rose-500'
+                            : defectData.probability > 0.4
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500'
+                        }`}
+                        style={{ width: `${Math.min(100, Math.max(defectData.probability > 0 ? 3 : 0, (defectData.probability || 0) * 100))}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="md:col-span-2 space-y-3 text-xs text-slate-600">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="p-3 bg-white rounded-xl border border-slate-200">
+                        <span className="text-slate-400 font-semibold block uppercase text-[10px]">Model Used</span>
+                        <span className="font-bold text-slate-800 font-mono text-sm">
+                          {defectData.model_name || 'RandomForestClassifier'}
+                        </span>
+                      </div>
+                      <div className="p-3 bg-white rounded-xl border border-slate-200">
+                        <span className="text-slate-400 font-semibold block uppercase text-[10px]">Risk Tier</span>
+                        <span className="font-bold text-slate-800 capitalize text-sm">
+                          {defectData.risk_category || 'Moderate'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <p className="text-slate-500 leading-relaxed pt-1">
+                      This probability represents statistical risk calculated from churn metrics, code entropy, and AST patterns.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Top Contributing Features */}
+                {defectData.explanation?.top_features && defectData.explanation.top_features.length > 0 && (
+                  <div className="space-y-4">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Top Contributing Predictive Features (SHAP / Feature Importance)
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {defectData.explanation.top_features.map((feat, i) => (
+                        <div
+                          key={i}
+                          className="p-4 bg-white rounded-xl border border-slate-200/80 flex items-center justify-between"
+                        >
+                          <div>
+                            <div className="text-xs font-bold text-slate-800 font-mono">
+                              {feat.feature_name}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              Value: <span className="font-semibold text-slate-700">{feat.feature_value ?? '—'}</span>
+                            </div>
+                          </div>
+
+                          <div className="text-right">
+                            <span
+                              className={`text-xs font-bold px-2 py-0.5 rounded ${
+                                feat.direction === 'increases_risk'
+                                  ? 'bg-rose-50 text-rose-700'
+                                  : 'bg-emerald-50 text-emerald-700'
+                              }`}
+                            >
+                              {feat.direction === 'increases_risk' ? '+ Risk' : '- Risk'}
+                            </span>
+                            <div className="text-[10px] text-slate-400 mt-1 font-mono">
+                              Impact: {feat.contribution ? feat.contribution.toFixed(3) : '—'}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Limitations Disclaimer */}
+                <div className="p-4 bg-amber-50/80 border border-amber-200 rounded-xl text-amber-900 text-xs flex items-start gap-3">
+                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="font-semibold">Model Limitations:</strong> ML defect prediction operates on
+                    statistical correlations. A high score suggests prioritizing thorough unit testing and code review;
+                    it does not guarantee that a defect is definitely present or that a low score is completely free of bugs.
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ─── Tab 4: CI/CD Failure Prediction ───────────────────────────────── */}
+      {activeTab === 'cicd' && (
+        <div className="space-y-6">
+          <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-2xs space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+              <div>
+                <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+                  <BarChart3 className="w-5 h-5 text-indigo-600" />
+                  <span>CI/CD Pipeline Failure Prediction</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Estimates the probability that automated CI/CD builds or unit tests will break for this revision.
+                </p>
+              </div>
+
+              <StatusBadge status={cicdData.risk_category || 'unavailable'} type="risk" />
+            </div>
+
+            {cicdData.probability === null || cicdData.probability === undefined ? (
+              <div className="p-8 text-center space-y-3 bg-slate-50/70 rounded-2xl border border-dashed border-slate-200">
+                <HelpCircle className="w-10 h-10 text-slate-400 mx-auto" />
+                <h3 className="text-base font-semibold text-slate-800">
+                  CI/CD Risk Prediction Unavailable
+                </h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  {cicdData.error ||
+                    'CI/CD model weights are not loaded or commit change history is insufficient for prediction.'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-8">
+                {/* Risk Gauge */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
+                  <div className="p-6 bg-slate-50/80 rounded-2xl border border-slate-200/70 text-center space-y-2">
+                    <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                      CI/CD Build Failure Probability
+                    </span>
+                    <div className="text-4xl sm:text-5xl font-extrabold text-slate-900 tracking-tight">
+                      {(cicdData.probability * 100).toFixed(1)}%
+                    </div>
+                    <div className="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden mt-2">
+                      <div
+                        className={`h-2.5 rounded-full ${
+                          cicdData.probability > 0.6
+                            ? 'bg-rose-500'
+                            : cicdData.probability > 0.3
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500'
+                        }`}
+                        style={{ width: `${Math.min(100, cicdData.probability * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="md:col-span-2 space-y-3 text-xs text-slate-600">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="p-3 bg-white rounded-xl border border-slate-200">
+                        <span className="text-slate-400 font-semibold block uppercase text-[10px]">Model</span>
+                        <span className="font-bold text-slate-800 font-mono text-sm">
+                          {cicdData.model_name || 'GradientBoostingClassifier'}
+                        </span>
+                      </div>
+                      <div className="p-3 bg-white rounded-xl border border-slate-200">
+                        <span className="text-slate-400 font-semibold block uppercase text-[10px]">Failure Risk</span>
+                        <span className="font-bold text-slate-800 capitalize text-sm">
+                          {cicdData.risk_category || 'Low'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <p className="text-slate-500 leading-relaxed pt-1">
+                      Derived from historical build metrics, commit size, modified test suites, and dispersion of changes across modules.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Contributing Features */}
+                {cicdData.explanation?.top_features && cicdData.explanation.top_features.length > 0 && (
+                  <div className="space-y-4">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Predictive Features Driving CI/CD Risk
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {cicdData.explanation.top_features.map((feat, i) => (
+                        <div
+                          key={i}
+                          className="p-4 bg-white rounded-xl border border-slate-200/80 flex items-center justify-between"
+                        >
+                          <div>
+                            <div className="text-xs font-bold text-slate-800 font-mono">
+                              {feat.feature_name}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              Value: <span className="font-semibold text-slate-700">{feat.feature_value ?? '—'}</span>
+                            </div>
+                          </div>
+
+                          <div className="text-right">
+                            <span
+                              className={`text-xs font-bold px-2 py-0.5 rounded ${
+                                feat.direction === 'increases_risk'
+                                  ? 'bg-rose-50 text-rose-700'
+                                  : 'bg-emerald-50 text-emerald-700'
+                              }`}
+                            >
+                              {feat.direction === 'increases_risk' ? '+ Risk' : '- Risk'}
+                            </span>
+                            <div className="text-[10px] text-slate-400 mt-1 font-mono">
+                              Impact: {feat.contribution ? feat.contribution.toFixed(3) : '—'}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Note */}
+                <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl text-blue-900 text-xs">
+                  <strong className="font-semibold">Continuous Integration Context:</strong> Predictions should be used
+                  to run fast local test subsets or prioritize pull request reviews before triggering expensive cloud CI runners.
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default AnalysisReportPage;

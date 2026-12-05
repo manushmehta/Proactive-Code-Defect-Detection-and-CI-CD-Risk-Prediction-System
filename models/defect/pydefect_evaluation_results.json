@@ -1,0 +1,103 @@
+{
+  "dataset": "PyDefectData",
+  "total_samples": 10379,
+  "total_features": 24,
+  "feature_names": [
+    "loc",
+    "lloc",
+    "sloc",
+    "comments",
+    "blank",
+    "cyclomatic_complexity",
+    "max_cyclomatic_complexity",
+    "maintainability_index",
+    "halstead_volume",
+    "halstead_difficulty",
+    "halstead_effort",
+    "num_functions",
+    "num_classes",
+    "lint_errors",
+    "security_warnings",
+    "type_errors",
+    "lines_added",
+    "lines_deleted",
+    "churn",
+    "churn_ratio",
+    "complexity_density",
+    "lint_density",
+    "effort_per_line",
+    "security_density"
+  ],
+  "class_distribution": {
+    "clean_commits": 8884,
+    "buggy_commits": 1495,
+    "buggy_percentage": 14.4
+  },
+  "projects": {
+    "flask": 4226,
+    "requests": 3228,
+    "click": 2925
+  },
+  "stratified_5fold_cv_results": {
+    "random_forest": {
+      "accuracy": 0.7266,
+      "precision": 0.2469,
+      "recall": 0.4388,
+      "f1": 0.3158,
+      "roc_auc": 0.6827
+    },
+    "hist_gradient_boosting": {
+      "accuracy": 0.7344,
+      "precision": 0.2422,
+      "recall": 0.3953,
+      "f1": 0.3002,
+      "roc_auc": 0.6676
+    },
+    "logistic_regression": {
+      "accuracy": 0.5697,
+      "precision": 0.1958,
+      "recall": 0.6395,
+      "f1": 0.2998,
+      "roc_auc": 0.6339
+    }
+  },
+  "chronological_evaluation_results": {
+    "random_forest": {
+      "accuracy": 0.6811,
+      "precision": 0.2424,
+      "recall": 0.2606,
+      "f1": 0.2511,
+      "roc_auc": 0.5687,
+      "mcc": 0.0489,
+      "calibrated_threshold": 0.22,
+      "calibrated_f1": 0.3585,
+      "calibrated_recall": 0.885,
+      "model_display_name": "Random Forest"
+    },
+    "gradient_boosting": {
+      "accuracy": 0.7924,
+      "precision": 0.4545,
+      "recall": 0.0587,
+      "f1": 0.104,
+      "roc_auc": 0.5556,
+      "mcc": 0.1019,
+      "calibrated_threshold": 0.2,
+      "calibrated_f1": 0.2466,
+      "calibrated_recall": 0.2559,
+      "model_display_name": "Gradient Boosting"
+    },
+    "logistic_regression": {
+      "accuracy": 0.5694,
+      "precision": 0.2329,
+      "recall": 0.4789,
+      "f1": 0.3134,
+      "roc_auc": 0.5378,
+      "mcc": 0.0585,
+      "calibrated_threshold": 0.21,
+      "calibrated_f1": 0.3418,
+      "calibrated_recall": 0.9296,
+      "model_display_name": "Logistic Regression"
+    }
+  },
+  "best_model": "random_forest"
+}

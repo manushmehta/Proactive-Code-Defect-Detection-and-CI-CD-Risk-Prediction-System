@@ -1,0 +1,10 @@
+{
+  "best_model_name": "RandomForest",
+  "best_model_path": "randomforest.joblib",
+  "evaluation": {
+    "f1": 0.9475
+  },
+  "total_records_trained": 1202264,
+  "total_records_tested": 300567,
+  "data_source": "Real TravisTorrent final-2017-01-25 (Python subset)"
+}

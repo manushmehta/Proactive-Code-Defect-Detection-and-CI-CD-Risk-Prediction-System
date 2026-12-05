@@ -1,0 +1,445 @@
+// import axios from 'axios';
+
+// // In dev: Vite proxy forwards /api/* → http://localhost:8000/api/*
+// // In prod: requests go to same origin (backend serves frontend)
+// const apiClient = axios.create({
+//   baseURL: '/',
+//   headers: {
+//     'Content-Type': 'application/json',
+//   },
+//   withCredentials: true,
+// });
+
+// // Request interceptor: attach JWT token if present
+// apiClient.interceptors.request.use(
+//   (config) => {
+//     const token = localStorage.getItem('token');
+//     if (token) {
+//       config.headers.Authorization = `Bearer ${token}`;
+//     }
+//     return config;
+//   },
+//   (error) => Promise.reject(error)
+// );
+
+// // Response interceptor: handle 401 unauthorized
+// apiClient.interceptors.response.use(
+//   (response) => response,
+//   (error) => {
+//     if (error.response && error.response.status === 401) {
+//       localStorage.removeItem('token');
+//       localStorage.removeItem('user');
+//       // If not already on login or landing page, redirect
+//       if (
+//         window.location.pathname !== '/login' &&
+//         window.location.pathname !== '/signup' &&
+//         window.location.pathname !== '/'
+//       ) {
+//         window.location.href = '/login';
+//       }
+//     }
+//     return Promise.reject(error);
+//   }
+// );
+
+// // ─── Auth API ──────────────────────────────────────────────────────────────────
+// export const signup = async (userData) => {
+//   const response = await apiClient.post('/api/auth/signup', userData);
+//   return response.data;
+// };
+
+// export const login = async (credentials) => {
+//   const response = await apiClient.post('/api/auth/login', credentials);
+//   return response.data;
+// };
+
+// export const logout = async () => {
+//   try {
+//     await apiClient.post('/api/auth/logout');
+//   } finally {
+//     localStorage.removeItem('token');
+//     localStorage.removeItem('user');
+//   }
+// };
+
+// export const getMe = async () => {
+//   const response = await apiClient.get('/api/auth/me');
+//   return response.data;
+// };
+
+// export const verifyToken = async () => {
+//   const response = await apiClient.get('/api/auth/verify');
+//   return response.data;
+// };
+
+// // ─── Projects API ──────────────────────────────────────────────────────────────
+// export const createProject = async (projectData) => {
+//   const response = await apiClient.post('/api/projects/', projectData);
+//   return response.data;
+// };
+
+// export const getProjects = async () => {
+//   const response = await apiClient.get('/api/projects/');
+//   return response.data;
+// };
+
+// export const getProject = async (projectId) => {
+//   const response = await apiClient.get(`/api/projects/${projectId}`);
+//   return response.data;
+// };
+
+// export const uploadZipProject = async (projectName, file) => {
+//   const formData = new FormData();
+//   formData.append('file', file);
+
+//   const response = await apiClient.post('/api/projects/upload-zip', formData, {
+//     params: { project_name: projectName },
+//     headers: {
+//       'Content-Type': 'multipart/form-data',
+//     },
+//   });
+//   return response.data;
+// };
+
+// // ─── Analysis API ──────────────────────────────────────────────────────────────
+// export const startAnalysis = async (data) => {
+//   const response = await apiClient.post('/api/analysis/start', data);
+//   return response.data;
+// };
+
+// export const getAnalysisStatus = async (runId) => {
+//   const response = await apiClient.get(`/api/analysis/status/${runId}`);
+//   return response.data;
+// };
+
+// export const getAnalysisReport = async (runId) => {
+//   const response = await apiClient.get(`/api/analysis/report/${runId}`);
+//   return response.data;
+// };
+
+// export const getAnalysisHistory = async (params = {}) => {
+//   const response = await apiClient.get('/api/analysis/history', { params });
+//   return response.data;
+// };
+
+// export const getLLMStatus = async () => {
+//   const response = await apiClient.get('/api/analysis/llm-status');
+//   return response.data;
+// };
+
+// /**
+//  * Generate a SHAP-informed LLM auto-fix suggestion.
+//  * Novel contribution: embeds SHAP feature attributions into the LLM prompt
+//  * for risk-aware, prioritized code fix generation.
+//  */
+// export const generateAutoFix = async (payload) => {
+//   const response = await apiClient.post('/api/analysis/autofix', payload);
+//   return response.data;
+// };
+
+// export default apiClient;
+
+// // Request interceptor: attach JWT token if present
+// apiClient.interceptors.request.use(
+//   (config) => {
+//     const token = localStorage.getItem('token');
+//     if (token) {
+//       config.headers.Authorization = `Bearer ${token}`;
+//     }
+//     return config;
+//   },
+//   (error) => Promise.reject(error)
+// );
+
+// // Response interceptor: handle 401 unauthorized
+// apiClient.interceptors.response.use(
+//   (response) => response,
+//   (error) => {
+//     if (error.response && error.response.status === 401) {
+//       localStorage.removeItem('token');
+//       localStorage.removeItem('user');
+//       // If not already on login or landing page, redirect
+//       if (
+//         window.location.pathname !== '/login' &&
+//         window.location.pathname !== '/signup' &&
+//         window.location.pathname !== '/'
+//       ) {
+//         window.location.href = '/login';
+//       }
+//     }
+//     return Promise.reject(error);
+//   }
+// );
+
+// // ─── Auth API ──────────────────────────────────────────────────────────────────
+// export const signup = async (userData) => {
+//   const response = await apiClient.post('/api/auth/signup', userData);
+//   return response.data;
+// };
+
+// export const login = async (credentials) => {
+//   const response = await apiClient.post('/api/auth/login', credentials);
+//   return response.data;
+// };
+
+// export const logout = async () => {
+//   try {
+//     await apiClient.post('/api/auth/logout');
+//   } finally {
+//     localStorage.removeItem('token');
+//     localStorage.removeItem('user');
+//   }
+// };
+
+// export const getMe = async () => {
+//   const response = await apiClient.get('/api/auth/me');
+//   return response.data;
+// };
+
+// export const verifyToken = async () => {
+//   const response = await apiClient.get('/api/auth/verify');
+//   return response.data;
+// };
+
+// // ─── Projects API ──────────────────────────────────────────────────────────────
+// export const createProject = async (projectData) => {
+//   const response = await apiClient.post('/api/projects/', projectData);
+//   return response.data;
+// };
+
+// export const getProjects = async () => {
+//   const response = await apiClient.get('/api/projects/');
+//   return response.data;
+// };
+
+// export const getProject = async (projectId) => {
+//   const response = await apiClient.get(`/api/projects/${projectId}`);
+//   return response.data;
+// };
+
+// export const uploadZipProject = async (projectName, file) => {
+//   const formData = new FormData();
+//   formData.append('file', file);
+
+//   const response = await apiClient.post('/api/projects/upload-zip', formData, {
+//     params: { project_name: projectName },
+//     headers: {
+//       'Content-Type': 'multipart/form-data',
+//     },
+//   });
+//   return response.data;
+// };
+
+// // ─── Analysis API ──────────────────────────────────────────────────────────────
+// export const startAnalysis = async (data) => {
+//   const response = await apiClient.post('/api/analysis/start', data);
+//   return response.data;
+// };
+
+// export const getAnalysisStatus = async (runId) => {
+//   const response = await apiClient.get(`/api/analysis/status/${runId}`);
+//   return response.data;
+// };
+
+// export const getAnalysisReport = async (runId) => {
+//   const response = await apiClient.get(`/api/analysis/report/${runId}`);
+//   return response.data;
+// };
+
+// export const getAnalysisHistory = async (params = {}) => {
+//   const response = await apiClient.get('/api/analysis/history', { params });
+//   return response.data;
+// };
+
+// export const getLLMStatus = async () => {
+//   const response = await apiClient.get('/api/analysis/llm-status');
+//   return response.data;
+// };
+
+// /**
+//  * Generate a SHAP-informed LLM auto-fix suggestion.
+//  * Novel contribution: embeds SHAP feature attributions into the LLM prompt
+//  * for risk-aware, prioritized code fix generation.
+//  */
+// export const generateAutoFix = async (payload) => {
+//   const response = await apiClient.post('/api/analysis/autofix', payload);
+//   return response.data;
+// };
+
+// export default apiClient;
+import axios from 'axios';
+
+// In development, Vite proxies /api/* to the backend (or uses VITE_API_URL).
+// In split production (Vercel + Render), VITE_API_URL points to the Render backend URL.
+// In same-origin production, it falls back to '/'.
+const rawApiUrl = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '').replace(/\/api$/, '');
+const baseURL = rawApiUrl || '/';
+
+const apiClient = axios.create({
+  baseURL,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+  withCredentials: true,
+});
+
+// ─── Request Interceptor: Attach JWT Token ────────────────────────────────────
+apiClient.interceptors.request.use(
+  (config) => {
+    const token = localStorage.getItem('token');
+
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+
+    return config;
+  },
+  (error) => Promise.reject(error)
+);
+
+// ─── Response Interceptor: Handle Unauthorized Requests ───────────────────────
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401) {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+
+      const publicPaths = ['/', '/login', '/signup'];
+
+      if (!publicPaths.includes(window.location.pathname)) {
+        window.location.href = '/login';
+      }
+    }
+
+    return Promise.reject(error);
+  }
+);
+
+// ─── Auth API ─────────────────────────────────────────────────────────────────
+
+export const signup = async (userData) => {
+  const response = await apiClient.post('/api/auth/signup', userData);
+  return response.data;
+};
+
+export const login = async (credentials) => {
+  const response = await apiClient.post('/api/auth/login', credentials);
+  return response.data;
+};
+
+export const logout = async () => {
+  try {
+    await apiClient.post('/api/auth/logout');
+  } finally {
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+  }
+};
+
+export const getMe = async () => {
+  const response = await apiClient.get('/api/auth/me');
+  return response.data;
+};
+
+export const verifyToken = async () => {
+  const response = await apiClient.get('/api/auth/verify');
+  return response.data;
+};
+
+// ─── Projects API ─────────────────────────────────────────────────────────────
+
+export const createProject = async (projectData) => {
+  const response = await apiClient.post('/api/projects/', projectData);
+  return response.data;
+};
+
+export const getProjects = async () => {
+  const response = await apiClient.get('/api/projects/');
+  return response.data;
+};
+
+export const getProject = async (projectId) => {
+  const response = await apiClient.get(`/api/projects/${projectId}`);
+  return response.data;
+};
+
+export const uploadZipProject = async (projectName, file) => {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const response = await apiClient.post(
+    '/api/projects/upload-zip',
+    formData,
+    {
+      params: {
+        project_name: projectName,
+      },
+    }
+  );
+
+  return response.data;
+};
+
+// ─── Analysis API ─────────────────────────────────────────────────────────────
+
+export const startAnalysis = async (data) => {
+  const response = await apiClient.post('/api/analysis/start', data);
+  return response.data;
+};
+
+export const getAnalysisStatus = async (runId) => {
+  const response = await apiClient.get(
+    `/api/analysis/status/${runId}`
+  );
+  return response.data;
+};
+
+export const getAnalysisReport = async (runId) => {
+  const response = await apiClient.get(
+    `/api/analysis/report/${runId}`
+  );
+  return response.data;
+};
+
+export const getAnalysisHistory = async (params = {}) => {
+  const response = await apiClient.get('/api/analysis/history', {
+    params,
+  });
+  return response.data;
+};
+
+export const getLLMStatus = async () => {
+  const response = await apiClient.get('/api/analysis/llm-status');
+  return response.data;
+};
+
+/**
+ * Generate a SHAP-informed LLM auto-fix suggestion.
+ * Sends the payload to the backend, which handles the SHAP-informed
+ * risk analysis and LLM suggestion generation.
+ */
+export const generateAutoFix = async (payload) => {
+  const response = await apiClient.post(
+    '/api/analysis/autofix',
+    payload
+  );
+  return response.data;
+};
+
+/**
+ * One-Click Patch Committer:
+ * Push an AI-generated fix directly to GitHub, creating a branch,
+ * committing the change, and opening a Pull Request.
+ */
+export const pushFixToGitHub = async (payload) => {
+  const response = await apiClient.post(
+    '/api/analysis/github-push',
+    payload
+  );
+  return response.data;
+};
+
+// ─── Default Export ───────────────────────────────────────────────────────────
+
+export default apiClient;

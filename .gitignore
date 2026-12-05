@@ -1,0 +1,63 @@
+# Byte-compiled
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Distribution
+dist/
+build/
+*.egg-info/
+*.egg
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Environment variables
+.env
+
+# Database
+*.db
+
+# Large ML Datasets & Archives (keep trained .joblib models tracked for deployment)
+data/apachejit/*.csv
+data/pydefectdata/*.csv
+data/travistorrent/*.csv
+data/travistorrent/*.csv.gz
+data/**/*.zip
+
+# Cloned repos for analysis
+temp_repos/
+temp_uploads/
+
+# Node
+frontend/node_modules/
+frontend/dist/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Caches & Coverage
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Temporary clone / mining dirs
+data/repos/
+
+# Logs
+*.log
+
+# Jupyter
+.ipynb_checkpoints/

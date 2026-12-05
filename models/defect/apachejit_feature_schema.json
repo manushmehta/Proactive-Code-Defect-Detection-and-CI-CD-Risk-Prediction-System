@@ -1,0 +1,110 @@
+{
+  "dataset": "ApacheJIT",
+  "type": "commit_level_jit",
+  "language": "Java (Targeted), Cross-language compatible",
+  "total_features": 14,
+  "features": {
+    "la": {
+      "type": "integer",
+      "min": 0,
+      "default": 0,
+      "description": "Lines of code added"
+    },
+    "ld": {
+      "type": "integer",
+      "min": 0,
+      "default": 0,
+      "description": "Lines of code deleted"
+    },
+    "lt": {
+      "type": "integer",
+      "min": 0,
+      "default": 0,
+      "description": "Lines of code in file prior to change"
+    },
+    "ns": {
+      "type": "integer",
+      "min": 1,
+      "default": 1,
+      "description": "Number of modified subsystems"
+    },
+    "nd": {
+      "type": "integer",
+      "min": 1,
+      "default": 1,
+      "description": "Number of modified directories"
+    },
+    "nf": {
+      "type": "integer",
+      "min": 1,
+      "default": 1,
+      "description": "Number of modified files"
+    },
+    "entropy": {
+      "type": "float",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 0.0,
+      "description": "Distribution entropy of change across files"
+    },
+    "ndev": {
+      "type": "integer",
+      "min": 1,
+      "default": 1,
+      "description": "Number of distinct developers for modified files"
+    },
+    "age": {
+      "type": "float",
+      "min": 0.0,
+      "default": 1.0,
+      "description": "Average age (days) since modified files were last changed"
+    },
+    "nuc": {
+      "type": "integer",
+      "min": 1,
+      "default": 1,
+      "description": "Number of unique previous changes to modified files"
+    },
+    "aexp": {
+      "type": "integer",
+      "min": 0,
+      "default": 0,
+      "description": "Author overall experience in commits"
+    },
+    "arexp": {
+      "type": "float",
+      "min": 0.0,
+      "default": 0.0,
+      "description": "Author recent experience in commits"
+    },
+    "asexp": {
+      "type": "integer",
+      "min": 0,
+      "default": 0,
+      "description": "Author subsystem experience in commits"
+    },
+    "fix": {
+      "type": "integer",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "description": "Flag indicating if commit is a bug fix (1) or not (0)"
+    }
+  },
+  "preprocessing": {
+    "imputation": "median",
+    "skew_transform": "log1p",
+    "skewed_features": [
+      "la",
+      "ld",
+      "lt",
+      "ndev",
+      "age",
+      "nuc",
+      "aexp",
+      "arexp",
+      "asexp"
+    ],
+    "scaler": "RobustScaler"
+  }
+}

@@ -1,0 +1,40 @@
+# Core Web & Validation
+fastapi==0.143.0
+uvicorn[standard]==0.49.0
+pydantic==2.14.1
+pydantic-settings==2.15.0
+email-validator==2.3.0
+python-multipart==0.0.32
+python-jose[cryptography]==3.5.0
+passlib[bcrypt]==1.7.4
+bcrypt==4.0.1
+python-dotenv==1.2.4
+
+# Database (MongoDB / Atlas SRV)
+motor==3.7.1
+pymongo==4.18.3
+dnspython==2.9.0
+
+# Static Analysis Tools
+ruff==0.17.0
+mypy==2.4.0
+bandit==1.9.4
+radon==6.0.1
+
+# Git Analysis
+gitpython==3.1.50
+
+# ML & Data Science (aligned with trained .joblib artifacts)
+scikit-learn==1.9.1
+pandas==3.1.1
+numpy==2.5.5
+shap==0.54.1
+joblib==1.6.0
+
+# HTTP & Utils
+httpx==0.28.1
+requests==2.32.3
+
+# Testing
+pytest==9.1.1
+pytest-cov==7.1.0

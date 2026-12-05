@@ -1,0 +1,131 @@
+{
+  "dataset": "PyDefectData",
+  "type": "module_level_defect",
+  "language": "Python",
+  "total_features": 18,
+  "features": {
+    "loc": {
+      "type": "integer",
+      "min": 1,
+      "default": 50,
+      "description": "Total lines of code"
+    },
+    "lloc": {
+      "type": "integer",
+      "min": 1,
+      "default": 30,
+      "description": "Logical lines of code"
+    },
+    "sloc": {
+      "type": "integer",
+      "min": 1,
+      "default": 40,
+      "description": "Source lines of code"
+    },
+    "comments": {
+      "type": "integer",
+      "min": 0,
+      "default": 5,
+      "description": "Comment lines count"
+    },
+    "blank": {
+      "type": "integer",
+      "min": 0,
+      "default": 5,
+      "description": "Blank lines count"
+    },
+    "cyclomatic_complexity": {
+      "type": "float",
+      "min": 1.0,
+      "default": 2.0,
+      "description": "Average Cyclomatic Complexity"
+    },
+    "max_cyclomatic_complexity": {
+      "type": "integer",
+      "min": 1,
+      "default": 3,
+      "description": "Maximum Cyclomatic Complexity in a single block"
+    },
+    "maintainability_index": {
+      "type": "float",
+      "min": 0.0,
+      "max": 100.0,
+      "default": 80.0,
+      "description": "Radon Maintainability Index"
+    },
+    "halstead_volume": {
+      "type": "float",
+      "min": 0.0,
+      "default": 500.0,
+      "description": "Halstead Program Volume"
+    },
+    "halstead_difficulty": {
+      "type": "float",
+      "min": 0.0,
+      "default": 5.0,
+      "description": "Halstead Difficulty"
+    },
+    "halstead_effort": {
+      "type": "float",
+      "min": 0.0,
+      "default": 2500.0,
+      "description": "Halstead Effort"
+    },
+    "num_functions": {
+      "type": "integer",
+      "min": 0,
+      "default": 2,
+      "description": "Number of defined functions"
+    },
+    "num_classes": {
+      "type": "integer",
+      "min": 0,
+      "default": 1,
+      "description": "Number of defined classes"
+    },
+    "lint_errors": {
+      "type": "integer",
+      "min": 0,
+      "default": 0,
+      "description": "Count of Ruff / linter violations"
+    },
+    "security_warnings": {
+      "type": "integer",
+      "min": 0,
+      "default": 0,
+      "description": "Count of Bandit security warnings"
+    },
+    "type_errors": {
+      "type": "integer",
+      "min": 0,
+      "default": 0,
+      "description": "Count of Mypy static type errors"
+    },
+    "lines_added": {
+      "type": "integer",
+      "min": 0,
+      "default": 10,
+      "description": "Lines of code added in change"
+    },
+    "lines_deleted": {
+      "type": "integer",
+      "min": 0,
+      "default": 2,
+      "description": "Lines of code deleted in change"
+    }
+  },
+  "preprocessing": {
+    "imputation": "median",
+    "skew_transform": "log1p",
+    "skewed_features": [
+      "loc",
+      "lloc",
+      "sloc",
+      "halstead_volume",
+      "halstead_effort",
+      "lines_added",
+      "lines_deleted"
+    ],
+    "scaler": "StandardScaler"
+  }
+}

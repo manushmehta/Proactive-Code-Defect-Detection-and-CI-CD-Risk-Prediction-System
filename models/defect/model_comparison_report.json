@@ -1,0 +1,140 @@
+{
+  "apachejit": {
+    "dataset": "ApacheJIT",
+    "train_samples": 136,
+    "test_samples": 34,
+    "split_type": "chronological",
+    "models": {
+      "logistic_regression": {
+        "accuracy": 0.9412,
+        "precision": 0.8824,
+        "recall": 1.0,
+        "f1": 0.9375,
+        "mcc": 0.8885,
+        "specificity": 0.8947,
+        "fpr": 0.1053,
+        "fnr": 0.0,
+        "confusion_matrix": {
+          "true_negative": 17,
+          "false_positive": 2,
+          "false_negative": 0,
+          "true_positive": 15
+        },
+        "roc_auc": 1.0,
+        "pr_auc": 1.0,
+        "brier_score": 0.0328,
+        "model_display_name": "Logistic Regression"
+      },
+      "random_forest": {
+        "accuracy": 0.9412,
+        "precision": 0.8824,
+        "recall": 1.0,
+        "f1": 0.9375,
+        "mcc": 0.8885,
+        "specificity": 0.8947,
+        "fpr": 0.1053,
+        "fnr": 0.0,
+        "confusion_matrix": {
+          "true_negative": 17,
+          "false_positive": 2,
+          "false_negative": 0,
+          "true_positive": 15
+        },
+        "roc_auc": 1.0,
+        "pr_auc": 1.0,
+        "brier_score": 0.0452,
+        "model_display_name": "Random Forest"
+      },
+      "gradient_boosting": {
+        "accuracy": 0.9412,
+        "precision": 0.8824,
+        "recall": 1.0,
+        "f1": 0.9375,
+        "mcc": 0.8885,
+        "specificity": 0.8947,
+        "fpr": 0.1053,
+        "fnr": 0.0,
+        "confusion_matrix": {
+          "true_negative": 17,
+          "false_positive": 2,
+          "false_negative": 0,
+          "true_positive": 15
+        },
+        "roc_auc": 0.9474,
+        "pr_auc": 0.8824,
+        "brier_score": 0.0588,
+        "model_display_name": "GradientBoosting"
+      }
+    },
+    "best_model": "logistic_regression"
+  },
+  "pydefect": {
+    "dataset": "PyDefectData",
+    "train_samples": 103,
+    "test_samples": 26,
+    "split_type": "chronological",
+    "models": {
+      "logistic_regression": {
+        "accuracy": 0.9231,
+        "precision": 0.7778,
+        "recall": 1.0,
+        "f1": 0.875,
+        "mcc": 0.8342,
+        "specificity": 0.8947,
+        "fpr": 0.1053,
+        "fnr": 0.0,
+        "confusion_matrix": {
+          "true_negative": 17,
+          "false_positive": 2,
+          "false_negative": 0,
+          "true_positive": 7
+        },
+        "roc_auc": 0.9925,
+        "pr_auc": 0.9821,
+        "brier_score": 0.0664,
+        "model_display_name": "Logistic Regression"
+      },
+      "random_forest": {
+        "accuracy": 0.9231,
+        "precision": 0.7778,
+        "recall": 1.0,
+        "f1": 0.875,
+        "mcc": 0.8342,
+        "specificity": 0.8947,
+        "fpr": 0.1053,
+        "fnr": 0.0,
+        "confusion_matrix": {
+          "true_negative": 17,
+          "false_positive": 2,
+          "false_negative": 0,
+          "true_positive": 7
+        },
+        "roc_auc": 0.9737,
+        "pr_auc": 0.875,
+        "brier_score": 0.074,
+        "model_display_name": "Random Forest"
+      },
+      "gradient_boosting": {
+        "accuracy": 0.9231,
+        "precision": 0.7778,
+        "recall": 1.0,
+        "f1": 0.875,
+        "mcc": 0.8342,
+        "specificity": 0.8947,
+        "fpr": 0.1053,
+        "fnr": 0.0,
+        "confusion_matrix": {
+          "true_negative": 17,
+          "false_positive": 2,
+          "false_negative": 0,
+          "true_positive": 7
+        },
+        "roc_auc": 0.9474,
+        "pr_auc": 0.7778,
+        "brier_score": 0.0769,
+        "model_display_name": "GradientBoosting"
+      }
+    },
+    "best_model": "logistic_regression"
+  }
+}

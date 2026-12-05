@@ -1,0 +1,657 @@
+{
+  "metadata": {
+    "project_name": "sample_project",
+    "project_path": "E:\\Final Year Project\\sample_project",
+    "analyzed_at": "2026-10-12T16:36:34.444650+00:00",
+    "overall_status": "partial_success"
+  },
+  "repository": {
+    "is_git_repo": false,
+    "note": "Not a git repository: E:\\Final Year Project\\sample_project",
+    "comparison": null
+  },
+  "files_analyzed": [
+    "E:\\Final Year Project\\sample_project\\main.py",
+    "E:\\Final Year Project\\sample_project\\test_main.py",
+    "E:\\Final Year Project\\sample_project\\utils.py"
+  ],
+  "tool_status": {
+    "ast": {
+      "status": "success",
+      "errors": []
+    },
+    "ruff": {
+      "status": "error",
+      "errors": [
+        "C:\\Users\\Manush Mehta\\AppData\\Local\\Programs\\Python\\Python312\\python.exe: No module named ruff"
+      ]
+    },
+    "mypy": {
+      "status": "success",
+      "errors": [
+        "C:\\Users\\Manush Mehta\\AppData\\Local\\Programs\\Python\\Python312\\python.exe: No module named mypy"
+      ]
+    },
+    "bandit": {
+      "status": "error",
+      "errors": [
+        "C:\\Users\\Manush Mehta\\AppData\\Local\\Programs\\Python\\Python312\\python.exe: No module named bandit"
+      ]
+    },
+    "metrics": {
+      "status": "success",
+      "errors": []
+    },
+    "git": {
+      "status": "success",
+      "errors": []
+    }
+  },
+  "summary": {
+    "python_files_count": 3,
+    "syntax_errors": 0,
+    "lint_issues": 0,
+    "type_issues": 0,
+    "security_issues": {
+      "total": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 0
+    },
+    "metrics": {
+      "total_files": 3,
+      "total_loc": 137,
+      "total_lloc": 100,
+      "total_sloc": 100,
+      "total_comments": 4,
+      "total_blank": 33,
+      "total_functions": 14,
+      "total_classes": 1,
+      "average_complexity": 2.71,
+      "max_complexity": 8,
+      "average_maintainability_index": null
+    }
+  },
+  "ast_analysis": {
+    "files": {
+      "E:\\Final Year Project\\sample_project\\main.py": {
+        "file": "E:\\Final Year Project\\sample_project\\main.py",
+        "status": "success",
+        "syntax_error": null,
+        "functions": [
+          {
+            "name": "add",
+            "line": 4,
+            "end_line": 6,
+            "args": [
+              {
+                "name": "a",
+                "type": "int"
+              },
+              {
+                "name": "b",
+                "type": "int"
+              }
+            ],
+            "decorators": [],
+            "returns": "int",
+            "is_async": false,
+            "is_method": false,
+            "parent_class": null,
+            "docstring": "Add two numbers."
+          },
+          {
+            "name": "divide",
+            "line": 9,
+            "end_line": 11,
+            "args": [
+              {
+                "name": "a",
+                "type": "float"
+              },
+              {
+                "name": "b",
+                "type": "float"
+              }
+            ],
+            "decorators": [],
+            "returns": "float",
+            "is_async": false,
+            "is_method": false,
+            "parent_class": null,
+            "docstring": "Divide a by b."
+          },
+          {
+            "name": "complex_function",
+            "line": 14,
+            "end_line": 35,
+            "args": [
+              {
+                "name": "x"
+              },
+              {
+                "name": "y"
+              },
+              {
+                "name": "z"
+              }
+            ],
+            "decorators": [],
+            "returns": null,
+            "is_async": false,
+            "is_method": false,
+            "parent_class": null,
+            "docstring": "A function with moderate complexity for testing."
+          },
+          {
+            "name": "__init__",
+            "line": 41,
+            "end_line": 42,
+            "args": [
+              {
+                "name": "self"
+              }
+            ],
+            "decorators": [],
+            "returns": null,
+            "is_async": false,
+            "is_method": true,
+            "parent_class": "Calculator",
+            "docstring": null
+          },
+          {
+            "name": "calculate",
+            "line": 44,
+            "end_line": 59,
+            "args": [
+              {
+                "name": "self"
+              },
+              {
+                "name": "operation",
+                "type": "str"
+              },
+              {
+                "name": "a",
+                "type": "float"
+              },
+              {
+                "name": "b",
+                "type": "float"
+              }
+            ],
+            "decorators": [],
+            "returns": "float",
+            "is_async": false,
+            "is_method": true,
+            "parent_class": "Calculator",
+            "docstring": null
+          },
+          {
+            "name": "get_history",
+            "line": 61,
+            "end_line": 62,
+            "args": [
+              {
+                "name": "self"
+              }
+            ],
+            "decorators": [],
+            "returns": null,
+            "is_async": false,
+            "is_method": true,
+            "parent_class": "Calculator",
+            "docstring": null
+          },
+          {
+            "name": "unsafe_function",
+            "line": 69,
+            "end_line": 79,
+            "args": [
+              {
+                "name": "user_input"
+              }
+            ],
+            "decorators": [],
+            "returns": null,
+            "is_async": false,
+            "is_method": false,
+            "parent_class": null,
+            "docstring": "Function with security issues for Bandit to catch."
+          },
+          {
+            "name": "poorly_typed_function",
+            "line": 82,
+            "end_line": 86,
+            "args": [
+              {
+                "name": "data"
+              }
+            ],
+            "decorators": [],
+            "returns": null,
+            "is_async": false,
+            "is_method": false,
+            "parent_class": null,
+            "docstring": "Function with type issues for mypy."
+          }
+        ],
+        "classes": [
+          {
+            "name": "Calculator",
+            "line": 38,
+            "end_line": 62,
+            "bases": [],
+            "decorators": [],
+            "methods": [
+              "__init__",
+              "calculate",
+              "get_history"
+            ],
+            "docstring": "A simple calculator class."
+          }
+        ],
+        "imports": [
+          {
+            "module": "subprocess",
+            "alias": null,
+            "line": 65,
+            "is_from": false
+          },
+          {
+            "module": "os",
+            "alias": null,
+            "line": 66,
+            "is_from": false
+          }
+        ],
+        "structural_features": {
+          "branch_count": 12,
+          "statement_count": 58,
+          "max_nesting_depth": 7,
+          "function_count": 8,
+          "class_count": 1,
+          "import_count": 2
+        }
+      },
+      "E:\\Final Year Project\\sample_project\\test_main.py": {
+        "file": "E:\\Final Year Project\\sample_project\\test_main.py",
+        "status": "success",
+        "syntax_error": null,
+        "functions": [
+          {
+            "name": "test_add",
+            "line": 6,
+            "end_line": 8,
+            "args": [],
+            "decorators": [],
+            "returns": null,
+            "is_async": false,
+            "is_method": false,
+            "parent_class": null,
+            "docstring": null
+          },
+          {
+            "name": "test_divide",
+            "line": 11,
+            "end_line": 12,
+            "args": [],
+            "decorators": [],
+            "returns": null,
+            "is_async": false,
+            "is_method": false,
+            "parent_class": null,
+            "docstring": null
+          },
+          {
+            "name": "test_calculator",
+            "line": 15,
+            "end_line": 18,
+            "args": [],
+            "decorators": [],
+            "returns": null,
+            "is_async": false,
+            "is_method": false,
+            "parent_class": null,
+            "docstring": null
+          }
+        ],
+        "classes": [],
+        "imports": [
+          {
+            "module": "main",
+            "name": "add",
+            "alias": null,
+            "level": 0,
+            "line": 3,
+            "is_from": true
+          },
+          {
+            "module": "main",
+            "name": "divide",
+            "alias": null,
+            "level": 0,
+            "line": 3,
+            "is_from": true
+          },
+          {
+            "module": "main",
+            "name": "Calculator",
+            "alias": null,
+            "level": 0,
+            "line": 3,
+            "is_from": true
+          }
+        ],
+        "structural_features": {
+          "branch_count": 0,
+          "statement_count": 11,
+          "max_nesting_depth": 1,
+          "function_count": 3,
+          "class_count": 0,
+          "import_count": 3
+        }
+      },
+      "E:\\Final Year Project\\sample_project\\utils.py": {
+        "file": "E:\\Final Year Project\\sample_project\\utils.py",
+        "status": "success",
+        "syntax_error": null,
+        "functions": [
+          {
+            "name": "flatten",
+            "line": 4,
+            "end_line": 12,
+            "args": [
+              {
+                "name": "nested_list"
+              }
+            ],
+            "decorators": [],
+            "returns": null,
+            "is_async": false,
+            "is_method": false,
+            "parent_class": null,
+            "docstring": "Flatten a nested list."
+          },
+          {
+            "name": "fibonacci",
+            "line": 15,
+            "end_line": 22,
+            "args": [
+              {
+                "name": "n"
+              }
+            ],
+            "decorators": [],
+            "returns": null,
+            "is_async": false,
+            "is_method": false,
+            "parent_class": null,
+            "docstring": "Return the nth Fibonacci number."
+          },
+          {
+            "name": "process_data",
+            "line": 26,
+            "end_line": 33,
+            "args": [
+              {
+                "name": "data"
+              },
+              {
+                "name": "threshold"
+              },
+              {
+                "name": "flag"
+              }
+            ],
+            "decorators": [],
+            "returns": null,
+            "is_async": false,
+            "is_method": false,
+            "parent_class": null,
+            "docstring": null
+          }
+        ],
+        "classes": [],
+        "imports": [],
+        "structural_features": {
+          "branch_count": 6,
+          "statement_count": 23,
+          "max_nesting_depth": 3,
+          "function_count": 3,
+          "class_count": 0,
+          "import_count": 0
+        }
+      }
+    },
+    "summary": {
+      "total_files": 3,
+      "syntax_errors": 0,
+      "total_functions": 14,
+      "total_classes": 1
+    }
+  },
+  "linting": {
+    "findings": [],
+    "summary": {
+      "total_findings": 0,
+      "by_category": {},
+      "by_severity": {}
+    }
+  },
+  "type_checking": {
+    "findings": [],
+    "summary": {
+      "total_findings": 0,
+      "by_severity": {},
+      "by_code": {}
+    }
+  },
+  "security": {
+    "findings": [],
+    "summary": {
+      "total_findings": 0,
+      "by_severity": {
+        "LOW": 0,
+        "MEDIUM": 0,
+        "HIGH": 0
+      },
+      "by_confidence": {
+        "LOW": 0,
+        "MEDIUM": 0,
+        "HIGH": 0
+      },
+      "by_test_id": {}
+    }
+  },
+  "metrics": {
+    "files": {
+      "E:\\Final Year Project\\sample_project\\main.py": {
+        "file": "E:\\Final Year Project\\sample_project\\main.py",
+        "loc": 86,
+        "lloc": 63,
+        "sloc": 63,
+        "comments": 3,
+        "multi": 0,
+        "blank": 20,
+        "function_count": 8,
+        "class_count": 1,
+        "complexity": {
+          "average": 2.5,
+          "max": 8,
+          "total": 20,
+          "functions": [
+            {
+              "name": "add",
+              "type": "function",
+              "line": 4,
+              "end_line": 6,
+              "complexity": 1,
+              "rank": "A"
+            },
+            {
+              "name": "divide",
+              "type": "function",
+              "line": 9,
+              "end_line": 11,
+              "complexity": 1,
+              "rank": "A"
+            },
+            {
+              "name": "complex_function",
+              "type": "function",
+              "line": 14,
+              "end_line": 35,
+              "complexity": 8,
+              "rank": "B"
+            },
+            {
+              "name": "unsafe_function",
+              "type": "function",
+              "line": 69,
+              "end_line": 79,
+              "complexity": 1,
+              "rank": "A"
+            },
+            {
+              "name": "poorly_typed_function",
+              "type": "function",
+              "line": 82,
+              "end_line": 86,
+              "complexity": 1,
+              "rank": "A"
+            },
+            {
+              "name": "__init__",
+              "type": "function",
+              "line": 41,
+              "end_line": 42,
+              "complexity": 1,
+              "rank": "A"
+            },
+            {
+              "name": "calculate",
+              "type": "function",
+              "line": 44,
+              "end_line": 59,
+              "complexity": 6,
+              "rank": "B"
+            },
+            {
+              "name": "get_history",
+              "type": "function",
+              "line": 61,
+              "end_line": 62,
+              "complexity": 1,
+              "rank": "A"
+            }
+          ]
+        },
+        "maintainability_index": null,
+        "halstead": null
+      },
+      "E:\\Final Year Project\\sample_project\\test_main.py": {
+        "file": "E:\\Final Year Project\\sample_project\\test_main.py",
+        "loc": 18,
+        "lloc": 11,
+        "sloc": 11,
+        "comments": 0,
+        "multi": 0,
+        "blank": 7,
+        "function_count": 3,
+        "class_count": 0,
+        "complexity": {
+          "average": 2.67,
+          "max": 3,
+          "total": 8,
+          "functions": [
+            {
+              "name": "test_add",
+              "type": "function",
+              "line": 6,
+              "end_line": 8,
+              "complexity": 3,
+              "rank": "A"
+            },
+            {
+              "name": "test_divide",
+              "type": "function",
+              "line": 11,
+              "end_line": 12,
+              "complexity": 2,
+              "rank": "A"
+            },
+            {
+              "name": "test_calculator",
+              "type": "function",
+              "line": 15,
+              "end_line": 18,
+              "complexity": 3,
+              "rank": "A"
+            }
+          ]
+        },
+        "maintainability_index": null,
+        "halstead": null
+      },
+      "E:\\Final Year Project\\sample_project\\utils.py": {
+        "file": "E:\\Final Year Project\\sample_project\\utils.py",
+        "loc": 33,
+        "lloc": 26,
+        "sloc": 26,
+        "comments": 1,
+        "multi": 0,
+        "blank": 6,
+        "function_count": 3,
+        "class_count": 0,
+        "complexity": {
+          "average": 3.33,
+          "max": 4,
+          "total": 10,
+          "functions": [
+            {
+              "name": "flatten",
+              "type": "function",
+              "line": 4,
+              "end_line": 12,
+              "complexity": 3,
+              "rank": "A"
+            },
+            {
+              "name": "fibonacci",
+              "type": "function",
+              "line": 15,
+              "end_line": 22,
+              "complexity": 3,
+              "rank": "A"
+            },
+            {
+              "name": "process_data",
+              "type": "function",
+              "line": 26,
+              "end_line": 33,
+              "complexity": 4,
+              "rank": "A"
+            }
+          ]
+        },
+        "maintainability_index": null,
+        "halstead": null
+      }
+    },
+    "summary": {
+      "total_files": 3,
+      "total_loc": 137,
+      "total_lloc": 100,
+      "total_sloc": 100,
+      "total_comments": 4,
+      "total_blank": 33,
+      "total_functions": 14,
+      "total_classes": 1,
+      "average_complexity": 2.71,
+      "max_complexity": 8,
+      "average_maintainability_index": null
+    }
+  },
+  "git_changes": null
+}

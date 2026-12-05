@@ -1,0 +1,409 @@
+"""
+GitHub Push Service — Commit AI-generated fixes and open Pull Requests.
+
+Flow:
+  1. User clicks "Push Fix to GitHub" in the dashboard after reviewing the AI patch.
+  2. Backend receives: github_token, repo (owner/repo), file_path, fixed_code, branch_name, pr_title.
+  3. This module:
+       a) Calls GET /repos/{owner}/{repo}/contents/{file_path} to fetch the current file SHA.
+       b) Creates or checks-out the fix branch via GET + PUT /repos/{owner}/{repo}/git/refs.
+       c) Commits the fixed file content via PUT /repos/{owner}/{repo}/contents/{file_path}.
+       d) Opens a Pull Request via POST /repos/{owner}/{repo}/pulls.
+  4. Returns the Pull Request URL back to the frontend.
+
+Authentication: Requires a GitHub Personal Access Token (PAT) with `repo` scope.
+No third-party library needed — uses plain `httpx` (already a FastAPI dependency).
+"""
+
+from __future__ import annotations
+
+import base64
+import logging
+import re
+from dataclasses import dataclass, field
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+GITHUB_API = "https://api.github.com"
+TIMEOUT = 20  # seconds per request
+
+
+# ─── Data Models ──────────────────────────────────────────────────────────────
+
+@dataclass
+class PushFixRequest:
+    """Everything the caller needs to supply."""
+    github_token: str          # GitHub PAT with `repo` scope
+    repo: str                  # Format: "owner/repo"  e.g. "psf/requests"
+    file_path: str             # Repo-relative path: "src/utils.py"
+    fixed_code: str            # Full corrected file content or replacement snippet
+    base_branch: str = "main"  # The branch to branch off from (usually "main"/"master")
+    fix_branch: str = ""       # Auto-generated if empty: "ai-fix/<file_stem>"
+    commit_message: str = ""   # Auto-generated if empty
+    pr_title: str = ""         # Auto-generated if empty
+    pr_body: str = ""          # Auto-generated if empty
+    line_number: int | None = None  # Affected line number to patch, if snippet
+
+
+@dataclass
+class PushFixResult:
+    """What the endpoint returns to the frontend."""
+    success: bool
+    pr_url: str = ""           # e.g. https://github.com/owner/repo/pull/42
+    pr_number: int = 0
+    branch_created: str = ""
+    commit_sha: str = ""
+    error: str = ""
+
+
+# ─── Helpers ──────────────────────────────────────────────────────────────────
+
+def clean_repo_file_path(raw_path: str) -> str:
+    """
+    Strips temporary directories, local clone roots, and OS drive letters
+    to return a clean, Git-relative path (e.g. 'temp.py' or 'src/utils.py').
+    """
+    if not raw_path:
+        return "code.py"
+    
+    # Normalize backslashes to forward slashes
+    p = str(raw_path).replace("\\", "/").strip()
+    
+    # 1. Match temp_repos/.../project/<relative_path>
+    m = re.search(r"temp_repos/[^/]+/project/(.+)$", p, re.IGNORECASE)
+    if m:
+        return m.group(1).lstrip("/")
+        
+    # 2. Match temp_repos/.../<relative_path>
+    m = re.search(r"temp_repos/[^/]+/(.+)$", p, re.IGNORECASE)
+    if m:
+        return m.group(1).lstrip("/")
+
+    # 3. If it has /project/ or /repo/ or /clone/
+    m = re.search(r"/(?:project|repo|clone)/(.+)$", p, re.IGNORECASE)
+    if m:
+        return m.group(1).lstrip("/")
+        
+    # 4. Strip Windows drive letter e.g. E:/ or C:/
+    p = re.sub(r"^[a-zA-Z]:/", "", p)
+    
+    # 5. Clean leading dots and slashes
+    p = p.lstrip("./").lstrip("/")
+    return p or "code.py"
+
+
+def _headers(token: str) -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+
+def _auto_branch_name(file_path: str) -> str:
+    clean = clean_repo_file_path(file_path)
+    stem = clean.replace("/", "-").replace("\\", "-").replace(".", "-")
+    stem = re.sub(r"-+", "-", stem).strip("-")
+    return f"ai-fix/{stem}"
+
+
+def _auto_commit_message(file_path: str) -> str:
+    clean = clean_repo_file_path(file_path)
+    return f"fix: AI-generated patch for {clean} via Proactive Code Defect System"
+
+
+def _auto_pr_title(file_path: str) -> str:
+    clean = clean_repo_file_path(file_path)
+    return f"[AI Fix] Automated patch for `{clean}`"
+
+
+def _auto_pr_body(file_path: str, branch: str) -> str:
+    clean = clean_repo_file_path(file_path)
+    return (
+        f"## 🤖 AI-Generated Fix\n\n"
+        f"This Pull Request was automatically created by the **Proactive Code Defect "
+        f"Detection & CI/CD Risk Prediction System**.\n\n"
+        f"**Modified file:** `{clean}`\n"
+        f"**Source branch:** `{branch}`\n\n"
+        f"### What was fixed?\n"
+        f"The AI engine (Google Gemini) identified a static analysis violation or "
+        f"high-risk code pattern in `{clean}` and generated a corrected version "
+        f"using SHAP-informed context.\n\n"
+        f"### Review Checklist\n"
+        f"- [ ] Verify the fix resolves the flagged issue\n"
+        f"- [ ] Run the test suite locally\n"
+        f"- [ ] Confirm no regressions introduced\n\n"
+        f"> *This PR was created automatically. Always review AI-generated code before merging.*"
+    )
+
+
+def apply_patch_to_file(original_content: str | None, snippet: str, line_number: int | None = None) -> str:
+    """
+    Intelligently patches original file content with an AI fix snippet.
+    If line_number is given, replaces only that line/statement while preserving
+    all other lines of the file.
+    """
+    if not original_content:
+        return snippet
+
+    orig_lines = original_content.splitlines(keepends=True)
+    if not orig_lines:
+        return snippet
+
+    # If snippet already looks like the complete file (e.g. >= 80% line count of original)
+    snippet_lines = snippet.splitlines()
+    if len(orig_lines) > 5 and len(snippet_lines) >= len(orig_lines) * 0.8:
+        return snippet
+
+    target_idx = None
+    if line_number is not None:
+        try:
+            val = int(line_number)
+            if 1 <= val <= len(orig_lines):
+                target_idx = val - 1
+        except (ValueError, TypeError):
+            pass
+
+    # If line_number is missing or out of bounds, search for matching context
+    if target_idx is None:
+        meaningful_lines = [l.strip() for l in snippet_lines if l.strip() and not l.strip().startswith("#")]
+        if meaningful_lines:
+            target_text = meaningful_lines[-1]
+            for idx, line in enumerate(orig_lines):
+                if target_text in line or line.strip() in target_text:
+                    target_idx = idx
+                    break
+
+    # If still not found, safely append without overwriting the original file
+    if target_idx is None:
+        logger.warning("Could not determine line to patch in %d-line file; appending patch safely", len(orig_lines))
+        return original_content.rstrip() + "\n\n# AI Fix:\n" + snippet + "\n"
+
+    target_line = orig_lines[target_idx]
+
+    # Preserve indentation of the target line
+    indent_len = len(target_line) - len(target_line.lstrip())
+    indent = target_line[:indent_len]
+
+    formatted_snippet = []
+    for line in snippet.splitlines():
+        if line.strip():
+            # If the snippet line has no indentation but target line does, inherit indentation
+            line_indent_len = len(line) - len(line.lstrip())
+            if line_indent_len == 0 and indent_len > 0:
+                formatted_snippet.append(indent + line)
+            else:
+                formatted_snippet.append(line)
+        else:
+            formatted_snippet.append("")
+
+    replacement = "\n".join(formatted_snippet) + "\n"
+    prefix = orig_lines[:target_idx]
+    suffix = orig_lines[target_idx + 1:]
+
+    return "".join(prefix) + replacement + "".join(suffix)
+
+
+# ─── Core GitHub REST Calls ───────────────────────────────────────────────────
+
+def _get_file_info(client: httpx.Client, repo: str, file_path: str,
+                   branch: str, token: str) -> tuple[str | None, str | None]:
+    """Returns (sha, decoded_utf8_content) of the file on branch. Returns (None, None) if 404."""
+    url = f"{GITHUB_API}/repos/{repo}/contents/{file_path}"
+    resp = client.get(url, headers=_headers(token), params={"ref": branch}, timeout=TIMEOUT)
+    if resp.status_code == 200:
+        data = resp.json()
+        sha = data.get("sha")
+        content_b64 = data.get("content", "")
+        decoded = None
+        if content_b64:
+            try:
+                decoded = base64.b64decode(content_b64).decode("utf-8")
+            except Exception:
+                decoded = None
+        return sha, decoded
+    if resp.status_code == 404:
+        return None, None
+    resp.raise_for_status()
+    return None, None
+
+
+def _get_branch_sha(client: httpx.Client, repo: str, branch: str, token: str) -> str:
+    """Returns the latest commit SHA of a branch (the tip)."""
+    url = f"{GITHUB_API}/repos/{repo}/git/ref/heads/{branch}"
+    resp = client.get(url, headers=_headers(token), timeout=TIMEOUT)
+    resp.raise_for_status()
+    return resp.json()["object"]["sha"]
+
+
+def _create_branch(client: httpx.Client, repo: str, new_branch: str,
+                   from_sha: str, token: str) -> bool:
+    """Creates a new branch from a given commit SHA. Returns True if created, False if already exists."""
+    url = f"{GITHUB_API}/repos/{repo}/git/refs"
+    payload = {
+        "ref": f"refs/heads/{new_branch}",
+        "sha": from_sha,
+    }
+    resp = client.post(url, headers=_headers(token), json=payload, timeout=TIMEOUT)
+    if resp.status_code == 422:
+        # Branch already exists — force reset it to from_sha (base branch tip) so it starts fresh!
+        logger.info("Branch '%s' already exists in %s, resetting to base SHA %s", new_branch, repo, from_sha[:8])
+        try:
+            update_url = f"{GITHUB_API}/repos/{repo}/git/refs/heads/{new_branch}"
+            client.patch(update_url, headers=_headers(token), json={"sha": from_sha, "force": True}, timeout=TIMEOUT)
+        except Exception as e:
+            logger.warning("Failed to reset existing branch %s: %s", new_branch, e)
+        return False
+    resp.raise_for_status()
+    return True
+
+
+def _commit_file(client: httpx.Client, repo: str, file_path: str,
+                 content: str, branch: str, commit_message: str,
+                 file_sha: str | None, token: str) -> str:
+    """
+    Commits updated file content to the repo.
+    Returns the new commit SHA.
+    """
+    url = f"{GITHUB_API}/repos/{repo}/contents/{file_path}"
+    encoded = base64.b64encode(content.encode("utf-8")).decode("ascii")
+    payload: dict = {
+        "message": commit_message,
+        "content": encoded,
+        "branch": branch,
+    }
+    if file_sha:
+        payload["sha"] = file_sha   # Required to update an existing file
+
+    resp = client.put(url, headers=_headers(token), json=payload, timeout=TIMEOUT)
+    resp.raise_for_status()
+    return resp.json()["commit"]["sha"]
+
+
+def _open_pull_request(client: httpx.Client, repo: str, title: str,
+                       body: str, head_branch: str, base_branch: str,
+                       token: str) -> tuple[str, int]:
+    """
+    Opens a Pull Request. Returns (pr_html_url, pr_number).
+    If a PR for this branch already exists, returns its URL.
+    """
+    url = f"{GITHUB_API}/repos/{repo}/pulls"
+    payload = {
+        "title": title,
+        "body": body,
+        "head": head_branch,
+        "base": base_branch,
+    }
+    resp = client.post(url, headers=_headers(token), json=payload, timeout=TIMEOUT)
+
+    # 422 often means "PR already exists for this branch"
+    if resp.status_code == 422:
+        # Try to find the existing open PR for this branch
+        list_url = f"{GITHUB_API}/repos/{repo}/pulls"
+        list_resp = client.get(
+            list_url,
+            headers=_headers(token),
+            params={"state": "open", "head": f"{repo.split('/')[0]}:{head_branch}"},
+            timeout=TIMEOUT,
+        )
+        list_resp.raise_for_status()
+        prs = list_resp.json()
+        if prs:
+            return prs[0]["html_url"], prs[0]["number"]
+        # Still can't find it — re-raise original error
+        resp.raise_for_status()
+
+    resp.raise_for_status()
+    data = resp.json()
+    return data["html_url"], data["number"]
+
+
+# ─── Public Entry Point ───────────────────────────────────────────────────────
+
+def push_fix_and_create_pr(req: PushFixRequest) -> PushFixResult:
+    """
+    Main function: takes the AI-fixed code, pushes it to a new branch,
+    and opens a Pull Request on GitHub.
+
+    Call this from FastAPI via asyncio.run_in_executor (it's synchronous I/O).
+    """
+    # Clean and resolve the repository-relative file path
+    clean_path = clean_repo_file_path(req.file_path)
+
+    # Resolve auto-generated fields
+    fix_branch = req.fix_branch or _auto_branch_name(clean_path)
+    commit_message = req.commit_message or _auto_commit_message(clean_path)
+    pr_title = req.pr_title or _auto_pr_title(clean_path)
+    pr_body = req.pr_body or _auto_pr_body(clean_path, fix_branch)
+
+    logger.info("Starting GitHub push: repo=%s raw_file=%s clean_file=%s branch=%s",
+                req.repo, req.file_path, clean_path, fix_branch)
+
+    try:
+        with httpx.Client() as client:
+            # 1. Get the tip SHA of the base branch (e.g. main)
+            base_sha = _get_branch_sha(client, req.repo, req.base_branch, req.github_token)
+            logger.info("Base branch '%s' tip SHA: %s", req.base_branch, base_sha[:8])
+
+            # 2. Get the ORIGINAL file content from the base branch (main) - ground truth!
+            _, base_content = _get_file_info(
+                client, req.repo, clean_path, req.base_branch, req.github_token
+            )
+
+            # 3. Create or reset the fix branch from base_sha
+            _create_branch(client, req.repo, fix_branch, base_sha, req.github_token)
+
+            # 4. Get the current file SHA on the fix branch (needed by GitHub commit API)
+            file_sha, fix_content = _get_file_info(
+                client, req.repo, clean_path, fix_branch, req.github_token
+            )
+
+            # Use base_content (from main) as the reference to patch, falling back to fix_content
+            reference_content = base_content if base_content is not None else fix_content
+
+            # 5. Patch the file: replace only the target line, preserving all other lines
+            content_to_commit = apply_patch_to_file(reference_content, req.fixed_code, req.line_number)
+
+            # 6. Commit the patched code to the fix branch
+            commit_sha = _commit_file(
+                client=client,
+                repo=req.repo,
+                file_path=clean_path,
+                content=content_to_commit,
+                branch=fix_branch,
+                commit_message=commit_message,
+                file_sha=file_sha,
+                token=req.github_token,
+            )
+            logger.info("Committed fix as SHA: %s", commit_sha[:8])
+
+            # 5. Open the Pull Request
+            pr_url, pr_number = _open_pull_request(
+                client=client,
+                repo=req.repo,
+                title=pr_title,
+                body=pr_body,
+                head_branch=fix_branch,
+                base_branch=req.base_branch,
+                token=req.github_token,
+            )
+            logger.info("Pull Request opened: %s", pr_url)
+
+        return PushFixResult(
+            success=True,
+            pr_url=pr_url,
+            pr_number=pr_number,
+            branch_created=fix_branch,
+            commit_sha=commit_sha,
+        )
+
+    except httpx.HTTPStatusError as exc:
+        msg = f"GitHub API error {exc.response.status_code}: {exc.response.text[:300]}"
+        logger.error(msg)
+        return PushFixResult(success=False, error=msg)
+    except Exception as exc:
+        msg = f"Unexpected error during GitHub push: {exc}"
+        logger.exception(msg)
+        return PushFixResult(success=False, error=msg)

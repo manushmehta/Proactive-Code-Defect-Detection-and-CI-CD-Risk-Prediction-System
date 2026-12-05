@@ -1,0 +1,31 @@
+name: "PR Quality & CI/CD Risk Assessment"
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "**.py"
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  risk-assessment:
+    name: "Evaluate Defect & CI/CD Risk"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run PR Risk Bot
+        uses: ./github_action
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          fail-on-risk: "never"
+          enable-shap-bars: "true"
+          enable-autofix: "true"

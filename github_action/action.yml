@@ -1,0 +1,62 @@
+name: "Proactive Code Defect & CI/CD Risk Bot"
+description: "Pre-commit & PR shift-left quality intelligence: predicts defect introduction, CI/CD failure probability, and posts interactive SHAP risk assessment cards directly onto Pull Request discussions."
+author: "Department of Information Technology, NIT Kurukshetra"
+
+branding:
+  icon: "shield"
+  color: "purple"
+
+inputs:
+  github-token:
+    description: "GitHub token for commenting on Pull Requests (defaults to secrets.GITHUB_TOKEN)"
+    required: true
+    default: ${{ github.token }}
+  fail-on-risk:
+    description: "Fail the workflow if risk exceeds this threshold: 'critical', 'high', or 'never'"
+    required: false
+    default: "never"
+  enable-shap-bars:
+    description: "Render game-theoretic visual SHAP attribution bars in PR comment"
+    required: false
+    default: "true"
+  enable-autofix:
+    description: "Include AI-suggested unified git patch remediation in the assessment card"
+    required: false
+    default: "true"
+
+outputs:
+  defect-probability:
+    description: "Predicted probability (0.0 - 1.0) of defect introduction"
+    value: ${{ steps.risk-bot.outputs.defect_probability }}
+  cicd-failure-probability:
+    description: "Predicted probability (0.0 - 1.0) of remote CI/CD build failure"
+    value: ${{ steps.risk-bot.outputs.cicd_failure_probability }}
+  risk-level:
+    description: "Overall risk level: LOW, MEDIUM, HIGH, or CRITICAL"
+    value: ${{ steps.risk-bot.outputs.risk_level }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+        cache: "pip"
+
+    - name: Install Analysis & ML Dependencies
+      shell: bash
+      run: |
+        python -m pip install --upgrade pip
+        pip install scikit-learn radon ruff bandit httpx joblib pandas numpy
+
+    - name: Run PR Risk Bot Analysis
+      id: risk-bot
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        FAIL_ON_RISK: ${{ inputs.fail-on-risk }}
+        ENABLE_SHAP_BARS: ${{ inputs.enable-shap-bars }}
+        ENABLE_AUTOFIX: ${{ inputs.enable-autofix }}
+      run: |
+        python ${{ github.action_path }}/pr_risk_bot.py
