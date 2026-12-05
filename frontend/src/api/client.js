@@ -277,9 +277,6 @@ const baseURL = rawApiUrl || '/';
 
 const apiClient = axios.create({
   baseURL,
-  headers: {
-    'Content-Type': 'application/json',
-  },
   withCredentials: true,
 });
 
@@ -292,9 +289,11 @@ apiClient.interceptors.request.use(
       config.headers.Authorization = `Bearer ${token}`;
     }
 
-    // Let the browser set multipart/form-data with boundary for file uploads
+    // Ensure FormData is never overridden by a JSON Content-Type header
     if (config.data instanceof FormData) {
-      if (typeof config.headers.delete === 'function') {
+      if (typeof config.headers.setContentType === 'function') {
+        config.headers.setContentType(undefined);
+      } else if (typeof config.headers.delete === 'function') {
         config.headers.delete('Content-Type');
       } else {
         delete config.headers['Content-Type'];
@@ -407,6 +406,9 @@ export const uploadZipProject = async (projectName, file) => {
     {
       params: {
         project_name: projectName,
+      },
+      headers: {
+        'Content-Type': 'multipart/form-data',
       },
     }
   );
