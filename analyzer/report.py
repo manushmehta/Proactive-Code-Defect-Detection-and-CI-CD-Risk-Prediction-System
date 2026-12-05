@@ -21,6 +21,92 @@ from analyzer.ruff_analyzer import run_ruff
 logger = logging.getLogger(__name__)
 
 
+def _extract_code_context(
+    file_path_str: str,
+    line_num: int,
+    project_root: Path,
+    file_cache: Dict[str, List[str]],
+    window: int = 6,
+) -> tuple[str, str]:
+    """Read surrounding lines and the exact flagged line from a Python file."""
+    if not file_path_str:
+        return "", ""
+
+    candidates = [Path(file_path_str)]
+    if not Path(file_path_str).is_absolute():
+        candidates.extend([
+            project_root / file_path_str,
+            project_root.parent / file_path_str,
+            project_root.parent.parent / file_path_str,
+            Path.cwd() / file_path_str,
+        ])
+
+    resolved: Optional[Path] = None
+    for cand in candidates:
+        try:
+            if cand.exists() and cand.is_file():
+                resolved = cand
+                break
+        except OSError:
+            continue
+
+    if resolved is None:
+        return "", ""
+
+    key = str(resolved)
+    if key not in file_cache:
+        try:
+            file_cache[key] = resolved.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            file_cache[key] = []
+
+    lines = file_cache[key]
+    if not lines:
+        return "", ""
+
+    idx = max(0, min((int(line_num) if line_num else 1) - 1, len(lines) - 1))
+    start = max(0, idx - window)
+    end = min(len(lines), idx + window + 1)
+
+    target_line = lines[idx]
+    snippet = "\n".join(lines[start:end])
+    return snippet, target_line
+
+
+def _attach_code_snippets(
+    project_root: Path,
+    ast_res: Dict[str, Any],
+    ruff_res: Dict[str, Any],
+    mypy_res: Dict[str, Any],
+    bandit_res: Dict[str, Any],
+) -> None:
+    """Attach code_snippet and target_line to all static findings before temp files are cleaned up."""
+    cache: Dict[str, List[str]] = {}
+
+    # AST syntax errors
+    ast_files = ast_res.get("findings", {}).get("files", {})
+    if isinstance(ast_files, dict):
+        for fpath, fdata in ast_files.items():
+            if isinstance(fdata, dict) and isinstance(fdata.get("syntax_error"), dict):
+                se = fdata["syntax_error"]
+                snippet, target = _extract_code_context(fpath, se.get("line", 1), project_root, cache)
+                if snippet:
+                    se["code_snippet"] = snippet
+                    se["target_line"] = target
+
+    # Ruff, Mypy, Bandit findings
+    for container in (ruff_res, mypy_res, bandit_res):
+        for item in container.get("findings", []) or []:
+            if not isinstance(item, dict):
+                continue
+            fpath = item.get("file") or item.get("filename") or ""
+            line = item.get("line") or item.get("line_number") or (item.get("location") or {}).get("row", 1)
+            snippet, target = _extract_code_context(fpath, line, project_root, cache)
+            if snippet:
+                item["code_snippet"] = snippet
+                item["target_line"] = target
+
+
 def generate_report(
     project_path: Union[str, Path],
     base_rev: Optional[str] = None,
@@ -127,6 +213,9 @@ def generate_report(
     # 7. Run Git Analyzer
     logger.info("Executing Git analysis...")
     git_res = analyze_git(path, base_rev=base_rev, head_rev=head_rev)
+
+    # Attach exact source snippets to every finding before temporary directories are removed
+    _attach_code_snippets(path, ast_res, ruff_res, mypy_res, bandit_res)
 
     # Tool statuses: explicitly distinguish zero findings vs tool failure/unavailable
     tool_status = {

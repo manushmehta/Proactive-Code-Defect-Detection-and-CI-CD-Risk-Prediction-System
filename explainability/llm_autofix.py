@@ -32,6 +32,7 @@ class AutoFixRequest:
     tool: str                       # e.g. "Bandit Security", "Ruff Linter"
     severity: str                   # e.g. "high", "critical"
     code_snippet: str = ""          # Surrounding code lines for context
+    target_line: str = ""           # Exact flagged line content
 
     # SHAP-informed ML context (the novel part)
     defect_probability: float | None = None
@@ -98,13 +99,28 @@ def _build_prompt(req: AutoFixRequest) -> str:
     has_shap = bool(shap_block)
 
     snippet_block = ""
+    if req.target_line.strip():
+        snippet_block += f"""
+### Exact Flagged Line (Line {req.line_number})
+```python
+{req.target_line}
+```
+"""
     if req.code_snippet.strip():
-        snippet_block = f"""
-### Code Context (surrounding lines)
+        snippet_block += f"""
+### Code Context (surrounding lines around Line {req.line_number})
 ```python
 {req.code_snippet}
 ```
 """
+
+    strict_code_instruction = (
+        "Provide ONLY the corrected replacement for the EXACT flagged line(s) from the user's code above. "
+        "Preserve the exact variable names, identifiers, logic, and indentation from the user's code. "
+        "Do NOT invent generic placeholder examples like `example_function()`."
+        if (req.code_snippet.strip() or req.target_line.strip())
+        else "Provide ONLY the corrected version of the affected lines."
+    )
 
     prompt = f"""You are an expert Python software engineer and security analyst integrated into a proactive code defect detection system.
 
@@ -128,7 +144,7 @@ Your task is to analyze a flagged code issue and provide a precise, actionable f
 Explain clearly why this specific issue is problematic from both a code quality and security perspective.
 
 **2. Fixed Code**
-Provide ONLY the corrected version of the affected lines. Use a Python code block.
+{strict_code_instruction} Use a Python code block.
 ```python
 # Your fixed code here
 ```

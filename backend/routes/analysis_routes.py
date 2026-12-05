@@ -224,6 +224,7 @@ class AutoFixRequestBody(PydanticBaseModel):
     tool: str = "Static Analysis"
     severity: str = "medium"
     code_snippet: str = ""
+    target_line: str = ""
 
     # SHAP / ML context — the novel part
     defect_probability: float | None = None
@@ -286,6 +287,7 @@ async def generate_autofix(
         tool=body.tool,
         severity=body.severity,
         code_snippet=body.code_snippet,
+        target_line=body.target_line,
         defect_probability=body.defect_probability,
         risk_category=body.risk_category,
         shap_top_features=body.shap_top_features,

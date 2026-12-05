@@ -125,6 +125,8 @@ export const AnalysisReportPage = () => {
         file_path: finding.file,
         line_number: finding.line,
         severity: finding.severity,
+        code_snippet: finding.code_snippet || '',
+        target_line: finding.target_line || '',
         defect_probability: defectCtx?.probability,
         risk_category: defectCtx?.risk_category || 'unknown',
         shap_top_features: (defectCtx?.top_features || []).map((f) =>
@@ -190,6 +192,8 @@ export const AnalysisReportPage = () => {
       rule: 'SYNTAX_ERROR',
       message: item.error || item.message || 'Syntax parsing error',
       severity: 'critical',
+      code_snippet: item.code_snippet || '',
+      target_line: item.target_line || '',
     })),
     ...securityFindings.map((item, idx) => ({
       id: `bandit-${idx}`,
@@ -199,6 +203,8 @@ export const AnalysisReportPage = () => {
       rule: item.rule_id || item.test_id || 'SECURITY',
       message: item.message || item.issue_text || '',
       severity: (item.severity || item.issue_severity || 'medium').toLowerCase(),
+      code_snippet: item.code_snippet || '',
+      target_line: item.target_line || '',
     })),
     ...typeFindings.map((item, idx) => ({
       id: `mypy-${idx}`,
@@ -208,6 +214,8 @@ export const AnalysisReportPage = () => {
       rule: item.code || item.error_code || 'TYPE_CHECK',
       message: item.message || '',
       severity: item.severity === 'error' ? 'high' : 'medium',
+      code_snippet: item.code_snippet || '',
+      target_line: item.target_line || '',
     })),
     ...lintFindings.map((item, idx) => ({
       id: `ruff-${idx}`,
@@ -217,6 +225,8 @@ export const AnalysisReportPage = () => {
       rule: item.rule_id || item.code || 'LINT',
       message: item.message || '',
       severity: (item.severity || 'warning').toLowerCase() === 'error' ? 'medium' : 'low',
+      code_snippet: item.code_snippet || '',
+      target_line: item.target_line || '',
     })),
   ];
 
@@ -510,6 +520,8 @@ export const AnalysisReportPage = () => {
                       file: evidenceFinding.file || evidenceFinding.filename || rec.file_path || '',
                       line: evidenceFinding.line || evidenceFinding.line_number || rec.line_number || 1,
                       severity: (evidenceFinding.severity || evidenceFinding.issue_severity || rec.priority || 'medium').toLowerCase(),
+                      code_snippet: evidenceFinding.code_snippet || '',
+                      target_line: evidenceFinding.target_line || '',
                     }
                   : {
                       id: recId,
@@ -519,6 +531,8 @@ export const AnalysisReportPage = () => {
                       file: rec.file_path || '',
                       line: rec.line_number || 1,
                       severity: (rec.priority || 'medium').toLowerCase(),
+                      code_snippet: '',
+                      target_line: '',
                     };
 
                 const handleRecAIFix = () => {

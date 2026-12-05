@@ -119,6 +119,8 @@ class RecommendationEngine:
                         "file": file_path,
                         "line": se.get("line", 1),
                         "message": se.get("message", "Syntax error in file"),
+                        "code_snippet": se.get("code_snippet", ""),
+                        "target_line": se.get("target_line", ""),
                     })
 
         # Check summary syntax_errors or syntax_analysis errors
@@ -154,6 +156,8 @@ class RecommendationEngine:
                         "line": f.get("line", f.get("location", {}).get("row", 0)),
                         "rule": f.get("rule_id", f.get("code", "")),
                         "message": f.get("message", ""),
+                        "code_snippet": f.get("code_snippet", ""),
+                        "target_line": f.get("target_line", ""),
                     }
                     for f in error_findings[:5]
                 ]
@@ -194,6 +198,8 @@ class RecommendationEngine:
                             "line": f.get("line", 0),
                             "rule": f.get("rule_id", f.get("code", "")),
                             "message": f.get("message", ""),
+                            "code_snippet": f.get("code_snippet", ""),
+                            "target_line": f.get("target_line", ""),
                         }
                         for f in style_findings[:5]
                     ],
@@ -210,6 +216,8 @@ class RecommendationEngine:
                     "line": f.get("line", 0),
                     "rule": f.get("code", f.get("error_code", "type-check")),
                     "message": f.get("message", ""),
+                    "code_snippet": f.get("code_snippet", ""),
+                    "target_line": f.get("target_line", ""),
                 }
                 for f in type_findings[:5]
             ]
@@ -246,6 +254,8 @@ class RecommendationEngine:
                         "severity": f.get("severity", ""),
                         "confidence": f.get("confidence", ""),
                         "message": f.get("message", ""),
+                        "code_snippet": f.get("code_snippet", ""),
+                        "target_line": f.get("target_line", ""),
                     }
                     for f in high_findings[:5]
                 ]
