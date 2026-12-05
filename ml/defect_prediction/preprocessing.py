@@ -286,21 +286,30 @@ class PyDefectPreprocessor(BaseDefectPreprocessor):
 
     def _derive_density_features(self, df: pd.DataFrame) -> pd.DataFrame:
         df = df.copy()
-        loc_safe = df.get("loc", 0).astype(float) + 1.0
-        added_safe = df.get("lines_added", 0).astype(float) + 1.0
+        loc_safe = pd.to_numeric(df.get("loc", 0), errors="coerce").fillna(0.0) + 1.0
+        added = pd.to_numeric(df.get("lines_added", 0), errors="coerce").fillna(0.0)
+        deleted = pd.to_numeric(df.get("lines_deleted", 0), errors="coerce").fillna(0.0)
+        added_safe = added + 1.0
 
-        if "churn" not in df.columns:
-            df["churn"] = df.get("lines_added", 0).astype(float) + df.get("lines_deleted", 0).astype(float)
-        if "churn_ratio" not in df.columns:
-            df["churn_ratio"] = df.get("lines_deleted", 0).astype(float) / added_safe
-        if "complexity_density" not in df.columns:
-            df["complexity_density"] = df.get("cyclomatic_complexity", 0).astype(float) / loc_safe
-        if "lint_density" not in df.columns:
-            df["lint_density"] = df.get("lint_errors", 0).astype(float) / loc_safe
-        if "effort_per_line" not in df.columns:
-            df["effort_per_line"] = df.get("halstead_effort", 0).astype(float) / loc_safe
-        if "security_density" not in df.columns:
-            df["security_density"] = df.get("security_warnings", 0).astype(float) / loc_safe
+        def _needs_compute(col: str) -> bool:
+            return col not in df.columns or df[col].isna().all()
+
+        if _needs_compute("churn"):
+            df["churn"] = added + deleted
+        if _needs_compute("churn_ratio"):
+            df["churn_ratio"] = deleted / added_safe
+        if _needs_compute("complexity_density"):
+            cc = pd.to_numeric(df.get("cyclomatic_complexity", 0), errors="coerce").fillna(0.0)
+            df["complexity_density"] = cc / loc_safe
+        if _needs_compute("lint_density"):
+            lint = pd.to_numeric(df.get("lint_errors", 0), errors="coerce").fillna(0.0)
+            df["lint_density"] = lint / loc_safe
+        if _needs_compute("effort_per_line"):
+            effort = pd.to_numeric(df.get("halstead_effort", 0), errors="coerce").fillna(0.0)
+            df["effort_per_line"] = effort / loc_safe
+        if _needs_compute("security_density"):
+            sec = pd.to_numeric(df.get("security_warnings", 0), errors="coerce").fillna(0.0)
+            df["security_density"] = sec / loc_safe
         return df
 
     def fit(self, X: pd.DataFrame, y: Optional[pd.Series] = None) -> PyDefectPreprocessor:

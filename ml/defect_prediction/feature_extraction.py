@@ -356,11 +356,15 @@ def extract_features_for_pydefect(
     type_findings = type_checking.get("findings")
     security_findings = security.get("findings")
 
+    syntax_errors = as_float(report_summary.get("syntax_errors"), 0.0)
+
     lint_errors = (
         float(len(lint_findings))
         if isinstance(lint_findings, list)
         else as_float(report_summary.get("lint_issues"), 0.0)
     )
+    if syntax_errors > 0:
+        lint_errors = max(lint_errors, syntax_errors)
 
     type_errors = (
         float(len(type_findings))
@@ -382,10 +386,16 @@ def extract_features_for_pydefect(
     git_changes = report.get("git_changes") or {}
     churn = git_changes.get("churn") or {}
 
-    # If no base/head comparison was requested, no churn data is available.
-    # Use zero to represent the absence of a measured change in this run.
-    lines_added = as_float(churn.get("total_lines_added"), 0.0)
-    lines_deleted = as_float(churn.get("total_lines_deleted"), 0.0)
+    if churn:
+        lines_added = as_float(churn.get("total_lines_added"), 0.0)
+        lines_deleted = as_float(churn.get("total_lines_deleted"), 0.0)
+    elif report.get("repository") and not (report.get("repository") or {}).get("is_git_repo", True):
+        # ZIP upload or non-git snapshot: treat submitted source lines as added code
+        lines_added = sloc
+        lines_deleted = 0.0
+    else:
+        lines_added = as_float(churn.get("total_lines_added"), 0.0)
+        lines_deleted = as_float(churn.get("total_lines_deleted"), 0.0)
 
     # 11. Return the exact feature names expected by the trained model.
     features = {

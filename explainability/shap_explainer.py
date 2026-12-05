@@ -159,14 +159,17 @@ class ShapExplainer:
             try:
                 shap_values = self._explainer.shap_values(feature_values)
 
-                # Handle different SHAP output formats
+                # Handle different SHAP output formats (list, Explanation, or 3D binary array)
                 if isinstance(shap_values, list):
-                    # Binary classification - use class 1
                     sv = shap_values[1][0] if len(shap_values) > 1 else shap_values[0][0]
                 elif hasattr(shap_values, 'values'):
                     sv = shap_values.values[0]
                 else:
                     sv = shap_values[0]
+
+                sv = np.asarray(sv)
+                if sv.ndim == 2:
+                    sv = sv[:, 1] if sv.shape[1] >= 2 else sv[:, 0]
 
                 raw_shap_values = {
                     self.feature_names[i]: float(sv[i])

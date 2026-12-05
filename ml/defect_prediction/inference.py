@@ -154,6 +154,26 @@ class DefectPredictor:
 
         for idx, row in df_input.iterrows():
             row_dict = row.to_dict()
+
+            # Auto-derive the 6 density/churn features before checking missing values
+            # so they are never replaced with 0.0 defaults when base inputs are present.
+            if self.dataset_type == "pydefect":
+                loc_val = float(row_dict.get("loc") or 0.0)
+                loc_safe = max(loc_val, 0.0) + 1.0
+                added_val = float(row_dict.get("lines_added") or 0.0)
+                deleted_val = float(row_dict.get("lines_deleted") or 0.0)
+                derived_map = {
+                    "churn": added_val + deleted_val,
+                    "churn_ratio": deleted_val / (max(added_val, 0.0) + 1.0),
+                    "complexity_density": float(row_dict.get("cyclomatic_complexity") or 0.0) / loc_safe,
+                    "lint_density": float(row_dict.get("lint_errors") or 0.0) / loc_safe,
+                    "effort_per_line": float(row_dict.get("halstead_effort") or 0.0) / loc_safe,
+                    "security_density": float(row_dict.get("security_warnings") or 0.0) / loc_safe,
+                }
+                for dcol, dval in derived_map.items():
+                    if dcol not in row_dict or pd.isna(row_dict[dcol]):
+                        row_dict[dcol] = dval
+
             missing_features: List[str] = [
                 f for f in self.expected_features if f not in row_dict or pd.isna(row_dict[f])
             ]

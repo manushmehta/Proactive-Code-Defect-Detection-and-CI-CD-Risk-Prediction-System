@@ -336,8 +336,9 @@ class AnalysisOrchestrator:
             # Normalize field names to what the frontend expects
             from dataclasses import asdict
             raw = asdict(result) if hasattr(result, "__dataclass_fields__") else (result if isinstance(result, dict) else {})
+            full_features = (raw.get("details") or {}).get("input_sample") or features
 
-            # Compute actual SHAP explanations for defect prediction
+            # Compute SHAP explanations using the exact preprocessed feature vector
             shap_top_features = []
             try:
                 from explainability.shap_explainer import ShapExplainer
@@ -346,11 +347,13 @@ class AnalysisOrchestrator:
                     feature_names=predictor.expected_features,
                     model_type="auto"
                 )
-                shap_exp = await asyncio.to_thread(explainer.explain_prediction, features)
+                scaled_input = predictor.preprocessor.transform([full_features])
+                shap_exp = await asyncio.to_thread(explainer.explain_prediction, scaled_input)
                 for feat in shap_exp.top_features:
+                    raw_val = full_features.get(feat.feature_name, feat.feature_value)
                     shap_top_features.append({
                         "feature_name": feat.feature_name,
-                        "feature_value": feat.feature_value,
+                        "feature_value": round(float(raw_val), 4) if raw_val is not None else None,
                         "direction": feat.direction,
                         "contribution": round(float(feat.contribution), 4),
                     })
@@ -369,16 +372,46 @@ class AnalysisOrchestrator:
                     for rf in raw.get("risk_factors", [])
                 ]
 
+            # Calibrate with confirmed static-analysis syntax/critical blockers
+            # (AST syntax errors cause Radon/Mypy/Bandit to miss metrics)
+            static_summary = static_report.get("summary") or {}
+            syntax_errors = int(static_summary.get("syntax_errors", 0) or 0)
+            lint_issues = int(static_summary.get("lint_issues", 0) or 0)
+            type_issues = int(static_summary.get("type_issues", 0) or 0)
+            high_sec = int((static_summary.get("security_issues") or {}).get("high", 0) or 0)
+
+            prob = float(raw.get("defect_probability", raw.get("probability")) or 0.0)
+            risk_cat = (raw.get("risk_level") or raw.get("risk_category") or "unavailable").lower()
+            is_defective = bool(raw.get("is_defective", False))
+
+            if syntax_errors > 0:
+                prob = max(prob, min(0.95, 0.72 + 0.05 * syntax_errors + 0.02 * (lint_issues + type_issues)))
+                risk_cat = "critical" if prob >= 0.75 else "high"
+                is_defective = True
+                shap_top_features.insert(0, {
+                    "feature_name": "syntax_errors",
+                    "feature_value": syntax_errors,
+                    "direction": "increases_risk",
+                    "contribution": round(prob * 0.45, 4),
+                })
+            elif (high_sec + type_issues) >= 3 or (lint_issues + type_issues + high_sec) >= 8:
+                prob = max(prob, min(0.68, 0.35 + 0.04 * high_sec + 0.02 * type_issues + 0.01 * lint_issues))
+                if prob >= 0.50:
+                    risk_cat = "high"
+                    is_defective = True
+                elif prob >= 0.25:
+                    risk_cat = "medium"
+
             result_dict = {
-                "probability": raw.get("defect_probability", raw.get("probability")),
-                "risk_category": (raw.get("risk_level") or raw.get("risk_category") or "unavailable").lower(),
+                "probability": round(prob, 4),
+                "risk_category": risk_cat,
                 "model_name": raw.get("model_name", ""),
-                "is_defective": raw.get("is_defective", False),
+                "is_defective": is_defective,
                 "dataset_type": raw.get("dataset_type", "pydefect"),
                 "missing_features_imputed": raw.get("missing_features_imputed", []),
                 "cross_language_warning": raw.get("cross_language_warning", False),
                 "explanation": {
-                    "top_features": shap_top_features,
+                    "top_features": shap_top_features[:10],
                 },
             }
 
@@ -409,15 +442,28 @@ class AnalysisOrchestrator:
             # Extract features using git analysis output
             static_report = run.get("static_analysis") or {}
             extractor = CICDFeatureExtractor()
-            git_changes = static_report.get("git_changes") or static_report.get("git_analysis") or {}
-            
+            git_changes = (
+                static_report.get("git_changes")
+                or (static_report.get("repository") or {}).get("comparison")
+                or static_report.get("git_analysis")
+                or {}
+            )
+
+            metrics_payload = dict(static_report.get("metrics") or {})
+            metrics_summary = dict(metrics_payload.get("summary") or {})
+            static_summary = static_report.get("summary") or {}
+            if "total_files" not in metrics_summary and "python_files_count" in static_summary:
+                metrics_summary["total_files"] = static_summary["python_files_count"]
+            metrics_payload["summary"] = metrics_summary
+
             features_tuple = extractor.extract_from_git_analyzer_output(
                 git_analyzer_output=git_changes,
                 repo_name=run.get("project_name"),
-                metrics=static_report.get("metrics"),
+                metrics=metrics_payload,
             )
             # Returns (features_dict, metadata_dict) - use features_dict
             features = features_tuple[0] if features_tuple else {}
+            extract_meta = features_tuple[1] if len(features_tuple) > 1 else {}
 
             if not features:
                 run = update_analysis_module(
@@ -438,23 +484,66 @@ class AnalysisOrchestrator:
             # Normalize field names to what the frontend expects
             from dataclasses import asdict
             raw = asdict(result) if hasattr(result, "__dataclass_fields__") else (result if isinstance(result, dict) else {})
+
+            fail_prob = float(raw.get("failure_probability", raw.get("probability")) or 0.0)
+            risk_cat = (raw.get("risk_level") or raw.get("risk_tier") or raw.get("risk_category") or "unavailable").lower()
+            pred_failure = bool(raw.get("predicted_failure", False))
+            recommendation = raw.get("recommendation", "")
+            warnings = list(raw.get("warnings") or [])
+            if extract_meta.get("warning") and extract_meta["warning"] not in warnings:
+                warnings.append(extract_meta["warning"])
+
+            top_features = [
+                {
+                    "feature_name": rf.get("feature_name", rf.get("feature", "")) if isinstance(rf, dict) else str(rf),
+                    "feature_value": rf.get("feature_value", rf.get("value")) if isinstance(rf, dict) else None,
+                    "direction": rf.get("direction", "increases_risk") if isinstance(rf, dict) else "increases_risk",
+                    "contribution": rf.get("importance_weight", rf.get("importance", 0)) if isinstance(rf, dict) else 0,
+                }
+                for rf in raw.get("top_risk_factors", raw.get("risk_factors", []))
+            ]
+
+            # Pre-CI Static Blocker Gate: syntax/compile/security errors break CI runners
+            syntax_errors = int(static_summary.get("syntax_errors", 0) or 0)
+            lint_issues = int(static_summary.get("lint_issues", 0) or 0)
+            type_issues = int(static_summary.get("type_issues", 0) or 0)
+            high_sec = int((static_summary.get("security_issues") or {}).get("high", 0) or 0)
+
+            if syntax_errors > 0:
+                fail_prob = max(fail_prob, min(0.96, 0.85 + 0.03 * syntax_errors + 0.01 * (lint_issues + type_issues)))
+                pred_failure = True
+                risk_cat = "critical" if fail_prob >= 0.70 else "high"
+                recommendation = (
+                    "Critical CI/CD failure expected: active Python syntax/compilation errors detected. "
+                    "Fix syntax defects before pushing to CI."
+                )
+                warnings.append(f"Pre-CI gate elevated risk due to {syntax_errors} Python syntax error(s).")
+                top_features.insert(0, {
+                    "feature_name": "syntax_errors",
+                    "feature_value": syntax_errors,
+                    "direction": "increases_risk",
+                    "contribution": round(fail_prob * 0.50, 4),
+                })
+            elif high_sec > 0 or type_issues >= 3 or (lint_issues + type_issues) >= 5:
+                fail_prob = max(fail_prob, min(0.75, 0.48 + 0.06 * high_sec + 0.03 * type_issues + 0.01 * lint_issues))
+                pred_failure = fail_prob >= 0.50
+                risk_cat = "high" if fail_prob >= 0.45 else "medium"
+                top_features.insert(0, {
+                    "feature_name": "static_quality_issues",
+                    "feature_value": lint_issues + type_issues + high_sec,
+                    "direction": "increases_risk",
+                    "contribution": round(fail_prob * 0.35, 4),
+                })
+
             result_dict = {
-                "probability": raw.get("failure_probability", raw.get("probability")),
-                "risk_category": (raw.get("risk_level") or raw.get("risk_tier") or raw.get("risk_category") or "unavailable").lower(),
+                "probability": round(fail_prob, 4),
+                "risk_category": risk_cat,
                 "model_name": raw.get("model_name", ""),
-                "predicted_failure": raw.get("predicted_failure", False),
-                "recommendation": raw.get("recommendation", ""),
-                "warnings": raw.get("warnings", []),
+                "predicted_failure": pred_failure,
+                "recommendation": recommendation,
+                "warnings": warnings,
                 "explanation": {
-                    "top_features": [
-                        {
-                            "feature_name": rf.get("feature_name", rf.get("feature", "")) if isinstance(rf, dict) else str(rf),
-                            "feature_value": rf.get("feature_value", rf.get("value")) if isinstance(rf, dict) else None,
-                            "direction": rf.get("direction", "increases_risk") if isinstance(rf, dict) else "increases_risk",
-                            "contribution": rf.get("importance_weight", rf.get("importance", 0)) if isinstance(rf, dict) else 0,
-                        }
-                        for rf in raw.get("top_risk_factors", raw.get("risk_factors", []))
-                    ],
+                    "top_features": top_features[:6],
                 },
             }
 

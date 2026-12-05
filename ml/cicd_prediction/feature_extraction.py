@@ -321,6 +321,21 @@ class CICDFeatureExtractor:
         # ---------------------------------------------------------
         metrics = metrics or {}
         summary = metrics.get("summary") or {}
+        metric_files = metrics.get("files") or {}
+
+        # Snapshot fallback when no Git diff exists (e.g., ZIP upload or single-commit repo)
+        if not git_data and summary:
+            snapshot_files = int(summary.get("total_files", 0) or 0)
+            snapshot_sloc = int(summary.get("total_sloc", 0) or 0)
+            if files_added == 0 and files_modified == 0 and snapshot_files > 0:
+                files_added = snapshot_files
+            if src_churn == 0 and snapshot_sloc > 0:
+                src_churn = snapshot_sloc
+                total_lines_added = snapshot_sloc
+            if commits_in_push == 0 and snapshot_files > 0:
+                commits_in_push = 1
+                commits_touched = max(1, commits_touched)
+                built_commits = max(1, built_commits)
 
         sloc_value = summary.get("total_sloc")
 
@@ -349,6 +364,19 @@ class CICDFeatureExtractor:
             test_lines_per_kloc_value = summary.get(
                 "test_lines_per_kloc"
             )
+
+        if test_lines_per_kloc_value is None and isinstance(metric_files, dict) and metric_files:
+            test_sloc = 0
+            prod_sloc = 0
+            for fpath, fdata in metric_files.items():
+                if not isinstance(fdata, dict):
+                    continue
+                fsloc = int(fdata.get("sloc", 0) or 0)
+                if "test" in str(fpath).lower():
+                    test_sloc += fsloc
+                else:
+                    prod_sloc += fsloc
+            test_lines_per_kloc_value = (test_sloc / max(prod_sloc, 1)) * 1000.0
 
         if test_lines_per_kloc_value is None:
             # Do not infer whole-repository test density from changed
