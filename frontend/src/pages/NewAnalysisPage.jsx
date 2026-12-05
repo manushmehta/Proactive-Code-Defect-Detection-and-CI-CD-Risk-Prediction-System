@@ -13,7 +13,7 @@ import {
   FolderPlus,
   Info,
 } from 'lucide-react';
-import { createProject, uploadZipProject, startAnalysis, getProjects } from '../api/client';
+import { createProject, uploadZipProject, startAnalysis, getProjects, extractApiError } from '../api/client';
 
 export const NewAnalysisPage = () => {
   const navigate = useNavigate();
@@ -77,7 +77,7 @@ export const NewAnalysisPage = () => {
     setDragActive(false);
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const file = e.dataTransfer.files[0];
-      if (file.name.endsWith('.zip')) {
+      if (file.name.toLowerCase().endsWith('.zip')) {
         setZipFile(file);
         if (!projectName) {
           setProjectName(file.name.replace(/\.zip$/i, ''));
@@ -92,7 +92,7 @@ export const NewAnalysisPage = () => {
   const handleFileInput = (e) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
-      if (file.name.endsWith('.zip')) {
+      if (file.name.toLowerCase().endsWith('.zip')) {
         setZipFile(file);
         if (!projectName) {
           setProjectName(file.name.replace(/\.zip$/i, ''));
@@ -182,11 +182,12 @@ export const NewAnalysisPage = () => {
       navigate(`/report/${runId}`);
     } catch (err) {
       console.error('Submission failed:', err);
-      const message =
-        err.response?.data?.detail ||
-        (typeof err.response?.data === 'string' ? err.response?.data : null) ||
-        'Failed to start analysis. Please review your settings and try again.';
-      setError(message);
+      setError(
+        extractApiError(
+          err,
+          'Failed to start analysis. Please review your settings and try again.'
+        )
+      );
     } finally {
       setSubmitting(false);
     }

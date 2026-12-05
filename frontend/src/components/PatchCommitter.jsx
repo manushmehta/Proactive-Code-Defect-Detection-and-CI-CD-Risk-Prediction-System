@@ -11,7 +11,7 @@ import {
   ChevronUp,
   Sparkles,
 } from 'lucide-react';
-import { pushFixToGitHub } from '../api/client';
+import { pushFixToGitHub, extractApiError } from '../api/client';
 
 /**
  * Extracts "owner/repo" from a GitHub URL or returns the input if already in that format.
@@ -133,12 +133,7 @@ export const PatchCommitter = ({
 
       setResult(response);
     } catch (err) {
-      const detail =
-        err.response?.data?.detail ||
-        err.response?.data?.error ||
-        err.message ||
-        'Failed to push fix to GitHub';
-      setError(detail);
+      setError(extractApiError(err, 'Failed to push fix to GitHub'));
     } finally {
       setLoading(false);
     }

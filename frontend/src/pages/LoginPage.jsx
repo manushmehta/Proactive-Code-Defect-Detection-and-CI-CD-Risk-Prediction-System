@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Eye, EyeOff, Lock, Mail, ShieldCheck, AlertCircle, Loader2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { extractApiError } from '../api/client';
 
 export const LoginPage = () => {
   const { login } = useAuth();
@@ -56,11 +57,12 @@ export const LoginPage = () => {
       const destination = location.state?.from?.pathname || '/dashboard';
       navigate(destination, { replace: true });
     } catch (err) {
-      const message =
-        err.response?.data?.detail ||
-        (typeof err.response?.data === 'string' ? err.response?.data : null) ||
-        'Authentication failed. Please verify your email and password.';
-      setApiError(message);
+      setApiError(
+        extractApiError(
+          err,
+          'Authentication failed. Please verify your email and password.'
+        )
+      );
     } finally {
       setSubmitting(false);
     }

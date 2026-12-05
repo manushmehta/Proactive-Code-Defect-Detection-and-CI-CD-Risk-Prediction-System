@@ -292,10 +292,43 @@ apiClient.interceptors.request.use(
       config.headers.Authorization = `Bearer ${token}`;
     }
 
+    // Let the browser set multipart/form-data with boundary for file uploads
+    if (config.data instanceof FormData) {
+      if (typeof config.headers.delete === 'function') {
+        config.headers.delete('Content-Type');
+      } else {
+        delete config.headers['Content-Type'];
+      }
+    }
+
     return config;
   },
   (error) => Promise.reject(error)
 );
+
+/**
+ * Safely extract a displayable string from an Axios / FastAPI error response.
+ * Prevents React "Objects are not valid as a React child" crashes on 422 arrays.
+ */
+export const extractApiError = (err, fallback = 'An unexpected error occurred.') => {
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    return detail
+      .map((d) => (typeof d === 'string' ? d : d?.msg || JSON.stringify(d)))
+      .join('; ');
+  }
+  if (detail && typeof detail === 'object') {
+    return detail.msg || detail.message || JSON.stringify(detail);
+  }
+  const errField = err?.response?.data?.error;
+  if (typeof errField === 'string' && errField.trim()) return errField;
+  if (typeof err?.response?.data === 'string' && err.response.data.trim()) {
+    return err.response.data;
+  }
+  if (typeof err?.message === 'string' && err.message.trim()) return err.message;
+  return fallback;
+};
 
 // ─── Response Interceptor: Handle Unauthorized Requests ───────────────────────
 apiClient.interceptors.response.use(

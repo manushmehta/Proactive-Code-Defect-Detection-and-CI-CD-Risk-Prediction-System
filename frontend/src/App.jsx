@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { AuthProvider } from './contexts/AuthContext';
 import Layout from './components/Layout';
 import ProtectedRoute from './components/ProtectedRoute';
+import ErrorBoundary from './components/ErrorBoundary';
 
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
@@ -15,7 +16,8 @@ import HistoryPage from './pages/HistoryPage';
 export function App() {
   return (
     <AuthProvider>
-      <Router future={{ v7_relativeSplatPath: true, v7_startTransition: true }}>
+      <ErrorBoundary>
+        <Router future={{ v7_relativeSplatPath: true, v7_startTransition: true }}>
         <Routes>
           {/* Main Layout containing navbar & footer */}
           <Route element={<Layout />}>
@@ -62,7 +64,8 @@ export function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
-      </Router>
+        </Router>
+      </ErrorBoundary>
     </AuthProvider>
   );
 }

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Lock, Mail, User, ShieldCheck, AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { extractApiError } from '../api/client';
 
 export const SignUpPage = () => {
   const { signup } = useAuth();
@@ -82,11 +83,12 @@ export const SignUpPage = () => {
       );
       navigate('/dashboard', { replace: true });
     } catch (err) {
-      const message =
-        err.response?.data?.detail ||
-        (typeof err.response?.data === 'string' ? err.response?.data : null) ||
-        'Registration failed. Please check the provided information and try again.';
-      setApiError(message);
+      setApiError(
+        extractApiError(
+          err,
+          'Registration failed. Please check the provided information and try again.'
+        )
+      );
     } finally {
       setSubmitting(false);
     }

@@ -29,7 +29,7 @@ import {
   Loader2,
   Zap,
 } from 'lucide-react';
-import { getAnalysisReport, generateAutoFix, getLLMStatus } from '../api/client';
+import { getAnalysisReport, generateAutoFix, getLLMStatus, extractApiError } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import LoadingSpinner from '../components/LoadingSpinner';
 import PatchCommitter from '../components/PatchCommitter';
@@ -76,8 +76,10 @@ export const AnalysisReportPage = () => {
     } catch (err) {
       console.error('Failed to load analysis report:', err);
       setError(
-        err.response?.data?.detail ||
-        'Could not load analysis report. Please verify the analysis ID.'
+        extractApiError(
+          err,
+          'Could not load analysis report. Please verify the analysis ID.'
+        )
       );
       setPolling(false);
       if (pollIntervalRef.current) {
@@ -132,7 +134,7 @@ export const AnalysisReportPage = () => {
       const result = await generateAutoFix(payload);
       setAutofixStates((prev) => ({ ...prev, [id]: { loading: false, open: true, result, error: null } }));
     } catch (err) {
-      const msg = err.response?.data?.detail || err.message || 'LLM request failed';
+      const msg = extractApiError(err, 'LLM request failed');
       setAutofixStates((prev) => ({ ...prev, [id]: { loading: false, open: true, result: null, error: msg } }));
     }
   };

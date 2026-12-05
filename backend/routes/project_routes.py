@@ -105,7 +105,7 @@ async def upload_zip_project(
 ):
     """Upload a ZIP archive containing a Python project."""
     # Validate file
-    if not file.filename or not file.filename.endswith(".zip"):
+    if not file.filename or not file.filename.lower().endswith(".zip"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Only ZIP files are accepted",
@@ -175,7 +175,7 @@ def _validate_zip(zip_path: Path) -> None:
             # Check for at least one Python file
             python_files = [
                 n for n in zf.namelist()
-                if n.endswith(".py") and not n.startswith("__MACOSX")
+                if n.lower().endswith(".py") and not n.startswith("__MACOSX")
             ]
             if not python_files:
                 raise ValueError(
