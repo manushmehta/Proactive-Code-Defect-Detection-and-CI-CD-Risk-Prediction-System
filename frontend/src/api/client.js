@@ -452,14 +452,16 @@ export const startAnalysis = async (data) => {
 
 export const getAnalysisStatus = async (runId) => {
   const response = await apiClient.get(
-    `/api/analysis/status/${runId}`
+    `/api/analysis/status/${runId}`,
+    { timeout: 30000 }
   );
   return response.data;
 };
 
 export const getAnalysisReport = async (runId) => {
   const response = await apiClient.get(
-    `/api/analysis/report/${runId}`
+    `/api/analysis/report/${runId}`,
+    { timeout: 90000 }
   );
   return response.data;
 };

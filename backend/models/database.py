@@ -162,14 +162,28 @@ async def update_analysis_run(run_id: str, update_data: dict) -> bool:
         return False
 
 
-async def find_analysis_run(run_id: str, user_id: str | None = None) -> dict | None:
-    """Find an analysis run by ID, optionally filtering by user."""
+SUMMARY_PROJECTION: dict[str, int] = {
+    "static_analysis": 0,
+    "defect_prediction": 0,
+    "cicd_prediction": 0,
+    "explainability": 0,
+    "errors": 0,
+}
+
+
+async def find_analysis_run(
+    run_id: str,
+    user_id: str | None = None,
+    summary_only: bool = False,
+) -> dict | None:
+    """Find an analysis run by ID, optionally filtering by user or excluding heavy blobs."""
     db = await get_db()
     try:
         query: dict[str, Any] = {"_id": ObjectId(run_id)}
         if user_id:
             query["user_id"] = user_id
-        run = await db.analysis_runs.find_one(query)
+        projection = SUMMARY_PROJECTION if summary_only else None
+        run = await db.analysis_runs.find_one(query, projection)
         if run:
             run["_id"] = str(run["_id"])
         return run
@@ -183,14 +197,14 @@ async def find_analysis_runs_by_user(
     limit: int = 20,
     project_id: str | None = None,
 ) -> list[dict]:
-    """Find analysis runs for a user with pagination."""
+    """Find analysis runs for a user with pagination (excludes heavy report blobs)."""
     db = await get_db()
     query: dict[str, Any] = {"user_id": user_id}
     if project_id:
         query["project_id"] = project_id
 
     cursor = (
-        db.analysis_runs.find(query)
+        db.analysis_runs.find(query, SUMMARY_PROJECTION)
         .sort("started_at", DESCENDING)
         .skip(skip)
         .limit(limit)

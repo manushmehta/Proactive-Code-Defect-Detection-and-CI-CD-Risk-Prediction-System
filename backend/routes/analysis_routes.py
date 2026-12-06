@@ -103,13 +103,53 @@ async def _run_analysis_background(run_id: str, run_doc: dict) -> None:
         })
 
 
+def _compact_static_analysis_for_report(
+    static_analysis: dict[str, Any] | None,
+    max_snippets_per_tool: int = 100,
+) -> dict[str, Any] | None:
+    """Trim redundant per-file AST 'ok' entries and excessive code snippets on report read."""
+    if not isinstance(static_analysis, dict):
+        return static_analysis
+
+    compacted = dict(static_analysis)
+
+    ast_data = compacted.get("ast_analysis")
+    if isinstance(ast_data, dict) and isinstance(ast_data.get("files"), dict):
+        ast_copy = dict(ast_data)
+        ast_copy["files"] = {
+            fpath: fdata
+            for fpath, fdata in ast_data["files"].items()
+            if isinstance(fdata, dict) and (fdata.get("status") == "error" or fdata.get("syntax_error"))
+        }
+        compacted["ast_analysis"] = ast_copy
+
+    for section in ("linting", "type_checking", "security"):
+        sec_data = compacted.get(section)
+        if isinstance(sec_data, dict) and isinstance(sec_data.get("findings"), list):
+            findings = sec_data["findings"]
+            if len(findings) > max_snippets_per_tool:
+                sec_copy = dict(sec_data)
+                trimmed = []
+                for idx, item in enumerate(findings):
+                    if idx >= max_snippets_per_tool and isinstance(item, dict) and "code_snippet" in item:
+                        item_copy = dict(item)
+                        item_copy.pop("code_snippet", None)
+                        trimmed.append(item_copy)
+                    else:
+                        trimmed.append(item)
+                sec_copy["findings"] = trimmed
+                compacted[section] = sec_copy
+
+    return compacted
+
+
 @router.get("/status/{run_id}", response_model=AnalysisStatusResponse)
 async def get_analysis_status(
     run_id: str,
     current_user: dict = Depends(get_current_user),
 ):
     """Check the status of an analysis run."""
-    run = await find_analysis_run(run_id, current_user["_id"])
+    run = await find_analysis_run(run_id, current_user["_id"], summary_only=True)
     if not run:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -156,7 +196,7 @@ async def get_analysis_report(
         completed_at=run.get("completed_at"),
         duration_seconds=run.get("duration_seconds"),
         module_statuses=run.get("module_statuses", {}),
-        static_analysis=run.get("static_analysis"),
+        static_analysis=_compact_static_analysis_for_report(run.get("static_analysis")),
         defect_prediction=run.get("defect_prediction"),
         cicd_prediction=run.get("cicd_prediction"),
         explainability=run.get("explainability"),

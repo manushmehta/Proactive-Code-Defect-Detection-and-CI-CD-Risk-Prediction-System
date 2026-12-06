@@ -159,6 +159,34 @@ def test_llm_parse_preserves_multiline_dedent():
     )
 
 
+def test_compact_static_analysis_for_report():
+    from backend.routes.analysis_routes import _compact_static_analysis_for_report
+
+    raw = {
+        "ast_analysis": {
+            "summary": {"syntax_errors": 1},
+            "files": {
+                "ok1.py": {"status": "ok"},
+                "ok2.py": {"status": "ok"},
+                "bad.py": {"status": "error", "syntax_error": {"line": 3, "message": "bad"}},
+            },
+        },
+        "linting": {
+            "findings": [
+                {"file": f"f{i}.py", "line": i + 1, "code_snippet": "x = 1\ny = 2", "target_line": "x = 1"}
+                for i in range(5)
+            ]
+        },
+    }
+    compacted = _compact_static_analysis_for_report(raw, max_snippets_per_tool=2)
+    assert list(compacted["ast_analysis"]["files"].keys()) == ["bad.py"]
+    assert len(compacted["linting"]["findings"]) == 5
+    assert "code_snippet" in compacted["linting"]["findings"][0]
+    assert "code_snippet" in compacted["linting"]["findings"][1]
+    assert "code_snippet" not in compacted["linting"]["findings"][2]
+    assert compacted["linting"]["findings"][2]["target_line"] == "x = 1"
+
+
 def test_github_push_request_line_range_fields():
     from backend.routes.analysis_routes import GitHubPushRequest
 

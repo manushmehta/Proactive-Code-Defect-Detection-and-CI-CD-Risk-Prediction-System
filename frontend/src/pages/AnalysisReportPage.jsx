@@ -112,15 +112,18 @@ export const AnalysisReportPage = () => {
   const { runId } = useParams();
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [slowLoading, setSlowLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [polling, setPolling] = useState(false);
   const [error, setError] = useState('');
   const [activeTab, setActiveTab] = useState('recommendations');
 
-  // Filters for Static Analysis findings
+  // Filters & pagination for Static Analysis findings
   const [findingSearch, setFindingSearch] = useState('');
   const [toolFilter, setToolFilter] = useState('all');
   const [severityFilter, setSeverityFilter] = useState('all');
+  const [findingsLimit, setFindingsLimit] = useState(100);
+  const [metricsLimit, setMetricsLimit] = useState(100);
 
   // Recommendation filter
   const [recSourceFilter, setRecSourceFilter] = useState('all');
@@ -175,7 +178,21 @@ export const AnalysisReportPage = () => {
   };
 
   useEffect(() => {
-    fetchReport(true);
+    setReport(null);
+    setError('');
+    setAutofixStates({});
+    setFindingsLimit(100);
+    setMetricsLimit(100);
+    setSlowLoading(false);
+
+    const slowTimer = setTimeout(() => {
+      setSlowLoading(true);
+    }, 4000);
+
+    fetchReport(true).finally(() => {
+      clearTimeout(slowTimer);
+      setSlowLoading(false);
+    });
 
     // Lightweight status poll while running; fetches full report only once finished
     pollIntervalRef.current = setInterval(async () => {
@@ -195,11 +212,16 @@ export const AnalysisReportPage = () => {
     }, 2500);
 
     return () => {
+      clearTimeout(slowTimer);
       if (pollIntervalRef.current) {
         clearInterval(pollIntervalRef.current);
       }
     };
   }, [runId]);
+
+  useEffect(() => {
+    setFindingsLimit(100);
+  }, [findingSearch, toolFilter, severityFilter]);
 
   const handleManualRefresh = async () => {
     await Promise.all([
@@ -251,8 +273,13 @@ export const AnalysisReportPage = () => {
 
   if (loading) {
     return (
-      <div className="min-h-[50vh] flex items-center justify-center">
+      <div className="min-h-[50vh] flex flex-col items-center justify-center gap-3 px-4 text-center">
         <LoadingSpinner size="lg" text="Retrieving analysis report..." />
+        {slowLoading && (
+          <p className="text-xs text-slate-500 max-w-md">
+            Server is waking up from idle/redeploy or loading a large repository report. This usually completes in a few seconds…
+          </p>
+        )}
       </div>
     );
   }
@@ -265,12 +292,22 @@ export const AnalysisReportPage = () => {
         </div>
         <h2 className="text-2xl font-bold text-slate-900">Analysis Report Error</h2>
         <p className="text-slate-600 text-sm">{error || 'Report could not be found.'}</p>
-        <Link
-          to="/dashboard"
-          className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold"
-        >
-          Return to Dashboard
-        </Link>
+        <div className="flex items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => fetchReport(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-lg text-sm font-semibold cursor-pointer"
+          >
+            <RefreshCw className="w-4 h-4" />
+            Retry
+          </button>
+          <Link
+            to="/dashboard"
+            className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold"
+          >
+            Return to Dashboard
+          </Link>
+        </div>
       </div>
     );
   }
@@ -1080,7 +1117,7 @@ export const AnalysisReportPage = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredFindings.map((finding) => {
+                    {filteredFindings.slice(0, findingsLimit).map((finding) => {
                       const fixState = autofixStates[finding.id] || {};
                       return (
                         <React.Fragment key={finding.id}>
@@ -1277,6 +1314,20 @@ export const AnalysisReportPage = () => {
                     })}
                   </tbody>
                 </table>
+                {filteredFindings.length > findingsLimit && (
+                  <div className="flex items-center justify-between px-4 py-3 bg-slate-50 border-t border-slate-200 text-xs text-slate-600">
+                    <span>
+                      Showing {findingsLimit} of {filteredFindings.length} findings
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFindingsLimit((prev) => prev + 100)}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 font-semibold text-slate-700 cursor-pointer"
+                    >
+                      Show 100 more
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1301,7 +1352,7 @@ export const AnalysisReportPage = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {Object.entries(metricsData.files).map(([fileName, met]) => (
+                    {Object.entries(metricsData.files).slice(0, metricsLimit).map(([fileName, met]) => (
                       <tr key={fileName} className="hover:bg-slate-50/70 transition-colors font-mono">
                         <td className="px-4 py-3 font-semibold text-slate-800 truncate max-w-xs" title={fileName}>
                           {fileName}
@@ -1336,6 +1387,20 @@ export const AnalysisReportPage = () => {
                     ))}
                   </tbody>
                 </table>
+                {Object.keys(metricsData.files).length > metricsLimit && (
+                  <div className="flex items-center justify-between px-4 py-3 bg-slate-50 border-t border-slate-200 text-xs text-slate-600">
+                    <span>
+                      Showing {metricsLimit} of {Object.keys(metricsData.files).length} files
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMetricsLimit((prev) => prev + 100)}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 font-semibold text-slate-700 cursor-pointer"
+                    >
+                      Show 100 more
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}

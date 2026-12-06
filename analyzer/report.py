@@ -94,11 +94,14 @@ def _attach_code_snippets(
                     se["code_snippet"] = snippet
                     se["target_line"] = target
 
-    # Ruff, Mypy, Bandit findings
+    # Ruff, Mypy, Bandit findings (cap full snippets per tool to keep DB reports fast)
+    max_snippets_per_tool = 100
     for container in (ruff_res, mypy_res, bandit_res):
-        for item in container.get("findings", []) or []:
+        for idx, item in enumerate(container.get("findings", []) or []):
             if not isinstance(item, dict):
                 continue
+            if idx >= max_snippets_per_tool:
+                break
             fpath = item.get("file") or item.get("filename") or ""
             line = item.get("line") or item.get("line_number") or (item.get("location") or {}).get("row", 1)
             snippet, target = _extract_code_context(fpath, line, project_root, cache)
