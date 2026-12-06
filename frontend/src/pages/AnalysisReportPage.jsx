@@ -108,6 +108,109 @@ const SuggestedFixView = ({ fixedCode, finding }) => {
   );
 };
 
+const AutoFixResultPanel = ({ finding, fixState, llmStatus, repoUrl, fallbackRuleTitle = '', onClose }) => {
+  if (!fixState?.open) return null;
+
+  return (
+    <div className="border-t border-violet-100 rounded-b-xl overflow-hidden">
+      <div className="flex items-center justify-between px-4 py-2 bg-violet-50 border-b border-violet-100">
+        <span className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-violet-800">
+          <Sparkles className="w-3.5 h-3.5" />
+          SHAP-Informed AI Fix
+          {finding?.file && (
+            <span className="font-mono font-medium text-[10px] text-violet-700 bg-violet-100 px-1.5 py-0.5 rounded">
+              {cleanRepoFilePath(finding.file)}:{finding.line}
+            </span>
+          )}
+          <span className="ml-1 px-1.5 py-0.5 rounded bg-violet-200 text-violet-700 text-[10px]">
+            {llmStatus?.provider || 'Gemini'}
+          </span>
+        </span>
+        <button type="button" onClick={onClose} className="text-violet-400 hover:text-violet-700 cursor-pointer">
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      <div className="px-4 py-3.5 bg-violet-50/30 space-y-3.5 text-xs">
+        {fixState.loading && (
+          <div className="flex items-center gap-2 text-violet-700">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            Generating SHAP-informed fix suggestion…
+          </div>
+        )}
+
+        {fixState.result?.success === false && fixState.result?.error && (
+          <div className="flex items-start gap-2 text-rose-700 bg-rose-50 rounded-lg p-3">
+            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">AI Fix Error</p>
+              <p className="mt-0.5 text-rose-600">{fixState.result.error}</p>
+            </div>
+          </div>
+        )}
+
+        {fixState.error && (
+          <div className="flex items-start gap-2 text-rose-700 bg-rose-50 rounded-lg p-3">
+            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Error</p>
+              <p className="mt-0.5">{fixState.error}</p>
+            </div>
+          </div>
+        )}
+
+        {fixState.result?.explanation && (
+          <div className="space-y-1">
+            <p className="font-bold text-slate-800 flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+              Why This Is Problematic
+            </p>
+            <p className="text-slate-600 leading-relaxed pl-5">{fixState.result.explanation}</p>
+          </div>
+        )}
+
+        {fixState.result?.fixed_code && (
+          <SuggestedFixView fixedCode={fixState.result.fixed_code} finding={finding} />
+        )}
+
+        {fixState.result?.risk_reduction_rationale && (
+          <div className="space-y-1">
+            <p className="font-bold text-slate-800 flex items-center gap-1.5">
+              <Zap className="w-3.5 h-3.5 text-violet-600" />
+              Why This Reduces Defect Risk
+            </p>
+            <p className="text-slate-600 leading-relaxed pl-5">{fixState.result.risk_reduction_rationale}</p>
+          </div>
+        )}
+
+        {fixState.result?.shap_informed && (
+          <div className="flex items-center gap-2 pt-1">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 text-[10px] font-semibold">
+              <Sparkles className="w-2.5 h-2.5" />
+              SHAP-informed
+            </span>
+            <span className="text-[10px] text-slate-400">
+              Fix generated with awareness of ML defect risk features
+            </span>
+          </div>
+        )}
+
+        {fixState.result?.fixed_code && (
+          <PatchCommitter
+            filePath={finding.file}
+            fixedCode={fixState.result.fixed_code}
+            ruleId={finding.rule || fallbackRuleTitle}
+            repoUrl={repoUrl}
+            lineNumber={finding.line}
+            targetLine={finding.target_line || ''}
+            codeSnippet={finding.code_snippet || ''}
+          />
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const AnalysisReportPage = () => {
   const { runId } = useParams();
   const [report, setReport] = useState(null);
@@ -664,53 +767,47 @@ export const AnalysisReportPage = () => {
             <div className="space-y-4">
               {filteredRecommendations.map((rec, idx) => {
                 const recId = `rec-${idx}`;
-                const fixState = autofixStates[recId] || {};
+                const defectCtx = {
+                  probability: defectData.probability,
+                  risk_category: defectData.risk_category,
+                  top_features: defectData.explanation?.top_features,
+                };
 
-                // Extract the first usable finding from evidence for AI Fix
-                const firstEvidence = rec.evidence?.[0];
-                const evidenceFinding = firstEvidence
-                  ? typeof firstEvidence === 'string'
-                    ? (() => { try { return JSON.parse(firstEvidence); } catch { return null; } })()
-                    : firstEvidence
-                  : null;
+                const evidenceItems = (rec.evidence || []).map((ev, i) => {
+                  const parsed = parseEvidenceEntry(ev);
+                  if (!parsed || (!parsed.file && !parsed.filename && !parsed.message && !parsed.issue_text)) {
+                    return { isStructured: false, raw: ev, index: i };
+                  }
+                  return {
+                    isStructured: true,
+                    index: i,
+                    finding: {
+                      id: `${recId}-ev-${i}`,
+                      tool: parsed.tool || 'Static Analysis',
+                      rule: parsed.rule_id || parsed.test_id || parsed.code || rec.rule_id || 'UNKNOWN',
+                      message: parsed.message || parsed.issue_text || rec.description || '',
+                      file: parsed.file || parsed.filename || rec.file_path || '',
+                      line: parsed.line || parsed.line_number || rec.line_number || 1,
+                      severity: (parsed.severity || parsed.issue_severity || rec.priority || 'medium').toLowerCase(),
+                      code_snippet: parsed.code_snippet || '',
+                      target_line: parsed.target_line || '',
+                    },
+                  };
+                });
 
-                // Only show AI Fix for static analysis recs with a parseable finding
-                const canAIFix = llmStatus?.available && rec.source === 'static_analysis' && evidenceFinding;
+                const fixableItems = evidenceItems.filter((item) => item.isStructured).slice(0, 5);
+                const canAIFix = llmStatus?.available && rec.source === 'static_analysis' && fixableItems.length > 0;
+                const anyFixOpen = fixableItems.some((item) => autofixStates[item.finding.id]?.open);
+                const anyFixLoading = fixableItems.some((item) => autofixStates[item.finding.id]?.loading);
 
-                const recFinding = evidenceFinding
-                  ? {
-                      id: recId,
-                      tool: evidenceFinding.tool || 'Static Analysis',
-                      rule: evidenceFinding.rule_id || evidenceFinding.test_id || evidenceFinding.code || rec.rule_id || 'UNKNOWN',
-                      message: evidenceFinding.message || evidenceFinding.issue_text || rec.description || '',
-                      file: evidenceFinding.file || evidenceFinding.filename || rec.file_path || '',
-                      line: evidenceFinding.line || evidenceFinding.line_number || rec.line_number || 1,
-                      severity: (evidenceFinding.severity || evidenceFinding.issue_severity || rec.priority || 'medium').toLowerCase(),
-                      code_snippet: evidenceFinding.code_snippet || '',
-                      target_line: evidenceFinding.target_line || '',
-                    }
-                  : {
-                      id: recId,
-                      tool: 'Static Analysis',
-                      rule: rec.rule_id || 'UNKNOWN',
-                      message: rec.description || '',
-                      file: rec.file_path || '',
-                      line: rec.line_number || 1,
-                      severity: (rec.priority || 'medium').toLowerCase(),
-                      code_snippet: '',
-                      target_line: '',
-                    };
-
-                const handleRecAIFix = () => {
-                  if (fixState.open) {
-                    closeAutoFix(recId);
+                const handleRecAIFixAll = () => {
+                  if (anyFixOpen) {
+                    fixableItems.forEach((item) => closeAutoFix(item.finding.id));
                     return;
                   }
-                  handleAutoFix(recFinding, {
-                    probability: defectData.probability,
-                    risk_category: defectData.risk_category,
-                    top_features: defectData.explanation?.top_features,
-                  });
+                  Promise.all(
+                    fixableItems.map((item) => handleAutoFix(item.finding, defectCtx))
+                  );
                 };
 
                 return (
@@ -752,19 +849,28 @@ export const AnalysisReportPage = () => {
                           {/* AI Fix button on recommendation card */}
                           {canAIFix && (
                             <button
-                              onClick={handleRecAIFix}
-                              disabled={fixState.loading}
-                              title="Get SHAP-informed AI fix for this finding"
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
-                                fixState.open
+                              type="button"
+                              onClick={handleRecAIFixAll}
+                              disabled={anyFixLoading}
+                              title={
+                                fixableItems.length > 1
+                                  ? `Generate SHAP-informed AI fixes for all ${fixableItems.length} listed findings`
+                                  : 'Get SHAP-informed AI fix for this finding'
+                              }
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                                anyFixOpen
                                   ? 'bg-violet-100 text-violet-700 hover:bg-violet-200'
                                   : 'bg-violet-600 text-white hover:bg-violet-700'
                               } disabled:opacity-60`}
                             >
-                              {fixState.loading
+                              {anyFixLoading
                                 ? <Loader2 className="w-3 h-3 animate-spin" />
                                 : <Sparkles className="w-3 h-3" />}
-                              {fixState.loading ? 'Thinking…' : fixState.open ? 'Hide AI Fix' : '✨ AI Fix'}
+                              {anyFixLoading
+                                ? 'Thinking…'
+                                : anyFixOpen
+                                ? (fixableItems.length > 1 ? 'Hide All Fixes' : 'Hide AI Fix')
+                                : (fixableItems.length > 1 ? `✨ AI Fix All (${fixableItems.length})` : '✨ AI Fix')}
                             </button>
                           )}
                         </div>
@@ -783,59 +889,97 @@ export const AnalysisReportPage = () => {
                         <p className="text-xs text-indigo-950 font-medium leading-relaxed">{rec.action}</p>
                       </div>
 
-                      {rec.evidence && rec.evidence.length > 0 && (
+                      {evidenceItems.length > 0 && (
                         <div className="pt-2 border-t border-slate-100">
                           <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
                             Supporting Evidence:
                           </div>
-                          <div className="space-y-1.5">
-                            {rec.evidence.map((ev, i) => {
-                              const parsed = parseEvidenceEntry(ev);
-                              if (!parsed || (!parsed.file && !parsed.filename && !parsed.message && !parsed.issue_text)) {
+                          <div className="space-y-2">
+                            {evidenceItems.map((item) => {
+                              if (!item.isStructured) {
                                 return (
                                   <span
-                                    key={i}
+                                    key={item.index}
                                     className="inline-block mr-2 mb-1 px-2 py-1 bg-slate-50 rounded border border-slate-200 text-xs font-mono text-slate-600"
                                   >
-                                    {typeof ev === 'object' ? JSON.stringify(ev) : String(ev)}
+                                    {typeof item.raw === 'object' ? JSON.stringify(item.raw) : String(item.raw)}
                                   </span>
                                 );
                               }
-                              const evFile = cleanRepoFilePath(parsed.file || parsed.filename || '');
-                              const evLine = parsed.line || parsed.line_number;
-                              const evRule = parsed.rule_id || parsed.test_id || parsed.code;
-                              const evSeverity = (parsed.severity || parsed.issue_severity || '').toUpperCase();
-                              const evMsg = parsed.message || parsed.issue_text || '';
-                              const evTarget = (parsed.target_line || '').trim();
+
+                              const evFinding = item.finding;
+                              const evFixState = autofixStates[evFinding.id] || {};
+                              const evFile = cleanRepoFilePath(evFinding.file || '');
+                              const evTarget = (evFinding.target_line || '').trim();
+                              const canEvFix = llmStatus?.available && rec.source === 'static_analysis';
 
                               return (
                                 <div
-                                  key={i}
-                                  className="px-3 py-2 bg-slate-50/90 rounded-lg border border-slate-200/80 text-xs space-y-1"
+                                  key={item.index}
+                                  className="rounded-lg border border-slate-200/80 bg-slate-50/90 overflow-hidden"
                                 >
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    {evRule && (
-                                      <span className="font-mono font-bold text-[10px] px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700">
-                                        {evRule}
-                                      </span>
+                                  <div className="px-3 py-2 text-xs space-y-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        {evFinding.rule && evFinding.rule !== 'UNKNOWN' && (
+                                          <span className="font-mono font-bold text-[10px] px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700">
+                                            {evFinding.rule}
+                                          </span>
+                                        )}
+                                        {evFinding.severity && (
+                                          <span className="font-semibold uppercase text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                            {evFinding.severity}
+                                          </span>
+                                        )}
+                                        {evFile && (
+                                          <span className="font-mono text-[11px] text-slate-700 font-medium">
+                                            {evFile}{evFinding.line ? `:${evFinding.line}` : ''}
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      {canEvFix && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (evFixState.open) {
+                                              closeAutoFix(evFinding.id);
+                                            } else {
+                                              handleAutoFix(evFinding, defectCtx);
+                                            }
+                                          }}
+                                          disabled={evFixState.loading}
+                                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer flex-shrink-0 ${
+                                            evFixState.open
+                                              ? 'bg-violet-100 text-violet-700 hover:bg-violet-200'
+                                              : 'bg-violet-600 text-white hover:bg-violet-700'
+                                          } disabled:opacity-60`}
+                                        >
+                                          {evFixState.loading
+                                            ? <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                            : <Sparkles className="w-2.5 h-2.5" />}
+                                          {evFixState.loading ? 'Thinking…' : evFixState.open ? 'Hide' : '✨ AI Fix'}
+                                        </button>
+                                      )}
+                                    </div>
+                                    {evFinding.message && (
+                                      <p className="text-slate-600 text-[11px] leading-snug">{evFinding.message}</p>
                                     )}
-                                    {evSeverity && (
-                                      <span className="font-semibold text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
-                                        {evSeverity}
-                                      </span>
-                                    )}
-                                    {evFile && (
-                                      <span className="font-mono text-[11px] text-slate-700 font-medium">
-                                        {evFile}{evLine ? `:${evLine}` : ''}
-                                      </span>
+                                    {evTarget && (
+                                      <code className="block bg-slate-900/95 text-slate-200 px-2 py-1 rounded text-[10px] font-mono overflow-x-auto whitespace-pre">
+                                        {evTarget}
+                                      </code>
                                     )}
                                   </div>
-                                  {evMsg && <p className="text-slate-600 text-[11px] leading-snug">{evMsg}</p>}
-                                  {evTarget && (
-                                    <code className="block bg-slate-900/95 text-slate-200 px-2 py-1 rounded text-[10px] font-mono overflow-x-auto whitespace-pre">
-                                      {evTarget}
-                                    </code>
-                                  )}
+
+                                  <AutoFixResultPanel
+                                    finding={evFinding}
+                                    fixState={evFixState}
+                                    llmStatus={llmStatus}
+                                    repoUrl={report.git_url || ''}
+                                    fallbackRuleTitle={rec.title || ''}
+                                    onClose={() => closeAutoFix(evFinding.id)}
+                                  />
                                 </div>
                               );
                             })}
@@ -843,107 +987,6 @@ export const AnalysisReportPage = () => {
                         </div>
                       )}
                     </div>
-
-                    {/* ── AI Fix expandable panel ── */}
-                    {fixState.open && (
-                      <div className="border-t border-violet-100 rounded-b-2xl overflow-hidden">
-                        <div className="flex items-center justify-between px-6 py-2.5 bg-violet-50 border-b border-violet-100">
-                          <span className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-violet-800">
-                            <Sparkles className="w-3.5 h-3.5" />
-                            SHAP-Informed AI Fix
-                            {recFinding.file && (
-                              <span className="font-mono font-medium text-[10px] text-violet-700 bg-violet-100 px-1.5 py-0.5 rounded">
-                                {cleanRepoFilePath(recFinding.file)}:{recFinding.line}
-                              </span>
-                            )}
-                            <span className="ml-1 px-1.5 py-0.5 rounded bg-violet-200 text-violet-700 text-[10px]">
-                              {llmStatus?.provider || 'Gemini'}
-                            </span>
-                          </span>
-                          <button onClick={() => closeAutoFix(recId)} className="text-violet-400 hover:text-violet-700">
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-
-                        <div className="px-6 py-4 bg-violet-50/30 space-y-4 text-xs">
-                          {fixState.loading && (
-                            <div className="flex items-center gap-2 text-violet-700">
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                              Generating SHAP-informed fix suggestion…
-                            </div>
-                          )}
-
-                          {fixState.result?.success === false && fixState.result?.error && (
-                            <div className="flex items-start gap-2 text-rose-700 bg-rose-50 rounded-lg p-3">
-                              <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                              <div>
-                                <p className="font-semibold">AI Fix Error</p>
-                                <p className="mt-0.5 text-rose-600">{fixState.result.error}</p>
-                              </div>
-                            </div>
-                          )}
-
-                          {fixState.error && (
-                            <div className="flex items-start gap-2 text-rose-700 bg-rose-50 rounded-lg p-3">
-                              <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                              <div>
-                                <p className="font-semibold">Error</p>
-                                <p className="mt-0.5">{fixState.error}</p>
-                              </div>
-                            </div>
-                          )}
-
-                          {fixState.result?.explanation && (
-                            <div className="space-y-1">
-                              <p className="font-bold text-slate-800 flex items-center gap-1.5">
-                                <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-                                Why This Is Problematic
-                              </p>
-                              <p className="text-slate-600 leading-relaxed pl-5">{fixState.result.explanation}</p>
-                            </div>
-                          )}
-
-                          {fixState.result?.fixed_code && (
-                            <SuggestedFixView fixedCode={fixState.result.fixed_code} finding={recFinding} />
-                          )}
-
-                          {fixState.result?.risk_reduction_rationale && (
-                            <div className="space-y-1">
-                              <p className="font-bold text-slate-800 flex items-center gap-1.5">
-                                <Zap className="w-3.5 h-3.5 text-violet-600" />
-                                Why This Reduces Defect Risk
-                              </p>
-                              <p className="text-slate-600 leading-relaxed pl-5">{fixState.result.risk_reduction_rationale}</p>
-                            </div>
-                          )}
-
-                          {fixState.result?.shap_informed && (
-                            <div className="flex items-center gap-2 pt-1">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 text-[10px] font-semibold">
-                                <Sparkles className="w-2.5 h-2.5" />
-                                SHAP-informed
-                              </span>
-                              <span className="text-[10px] text-slate-400">
-                                Fix generated with awareness of ML defect risk features
-                              </span>
-                            </div>
-                          )}
-
-                          {/* One-Click Patch Committer to GitHub */}
-                          {fixState.result?.fixed_code && (
-                            <PatchCommitter
-                              filePath={recFinding.file}
-                              fixedCode={fixState.result.fixed_code}
-                              ruleId={recFinding.rule || rec.title || ''}
-                              repoUrl={report.git_url || ''}
-                              lineNumber={recFinding.line}
-                              targetLine={recFinding.target_line || ''}
-                              codeSnippet={recFinding.code_snippet || ''}
-                            />
-                          )}
-                        </div>
-                      </div>
-                    )}
                   </div>
                 );
               })}
