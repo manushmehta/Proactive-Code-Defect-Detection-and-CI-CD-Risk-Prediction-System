@@ -167,11 +167,11 @@ def _parse_llm_response(response_text: str) -> dict[str, str]:
 
     text = response_text.strip()
 
-    # Extract fixed code block
+    # Extract fixed code block, preserving relative indentation across multi-line blocks
     import re
-    code_blocks = re.findall(r"```(?:python)?\n(.*?)```", text, re.DOTALL)
+    code_blocks = re.findall(r"```(?:python)?\r?\n(.*?)```", text, re.DOTALL)
     if code_blocks:
-        sections["fixed_code"] = code_blocks[0].strip()
+        sections["fixed_code"] = textwrap.dedent(code_blocks[0].strip("\r\n"))
 
     # Extract explanation (section 1)
     exp_match = re.search(

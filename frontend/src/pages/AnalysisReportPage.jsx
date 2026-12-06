@@ -39,7 +39,74 @@ import {
 } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import LoadingSpinner from '../components/LoadingSpinner';
-import PatchCommitter from '../components/PatchCommitter';
+import PatchCommitter, { PatchDiffPreview, cleanRepoFilePath } from '../components/PatchCommitter';
+
+function parseEvidenceEntry(ev) {
+  if (!ev) return null;
+  if (typeof ev === 'object') return ev;
+  if (typeof ev === 'string') {
+    const trimmed = ev.trim();
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        return JSON.parse(trimmed);
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+const SuggestedFixView = ({ fixedCode, finding }) => {
+  const hasContext = Boolean(finding?.target_line || finding?.code_snippet);
+  const [mode, setMode] = useState(hasContext ? 'diff' : 'code');
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-bold text-slate-800 flex items-center gap-1.5">
+          <Code2 className="w-3.5 h-3.5 text-emerald-600" />
+          Suggested Fix
+        </p>
+        {hasContext && (
+          <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5 text-[10px] font-semibold">
+            <button
+              type="button"
+              onClick={() => setMode('diff')}
+              className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                mode === 'diff' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Before / After Diff
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('code')}
+              className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                mode === 'code' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Fixed Code
+            </button>
+          </div>
+        )}
+      </div>
+
+      {mode === 'diff' && hasContext ? (
+        <PatchDiffPreview
+          codeSnippet={finding.code_snippet || ''}
+          targetLine={finding.target_line || ''}
+          lineNumber={finding.line || null}
+          fixedCode={fixedCode}
+        />
+      ) : (
+        <pre className="bg-slate-900 text-emerald-300 rounded-lg p-4 text-[11px] leading-relaxed overflow-x-auto font-mono whitespace-pre-wrap">
+          {fixedCode}
+        </pre>
+      )}
+    </div>
+  );
+};
 
 export const AnalysisReportPage = () => {
   const { runId } = useParams();
@@ -633,7 +700,7 @@ export const AnalysisReportPage = () => {
                             <div className="text-xs font-mono text-slate-500 flex items-center gap-2">
                               {rec.file_path && (
                                 <span className="truncate max-w-xs" title={rec.file_path}>
-                                  {rec.file_path}
+                                  {cleanRepoFilePath(rec.file_path)}
                                   {rec.line_number ? `:${rec.line_number}` : ''}
                                 </span>
                               )}
@@ -681,15 +748,60 @@ export const AnalysisReportPage = () => {
 
                       {rec.evidence && rec.evidence.length > 0 && (
                         <div className="pt-2 border-t border-slate-100">
-                          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
                             Supporting Evidence:
                           </div>
-                          <div className="flex flex-wrap gap-2 text-xs font-mono text-slate-600">
-                            {rec.evidence.map((ev, i) => (
-                              <span key={i} className="px-2 py-1 bg-slate-50 rounded border border-slate-200">
-                                {typeof ev === 'object' ? JSON.stringify(ev) : String(ev)}
-                              </span>
-                            ))}
+                          <div className="space-y-1.5">
+                            {rec.evidence.map((ev, i) => {
+                              const parsed = parseEvidenceEntry(ev);
+                              if (!parsed || (!parsed.file && !parsed.filename && !parsed.message && !parsed.issue_text)) {
+                                return (
+                                  <span
+                                    key={i}
+                                    className="inline-block mr-2 mb-1 px-2 py-1 bg-slate-50 rounded border border-slate-200 text-xs font-mono text-slate-600"
+                                  >
+                                    {typeof ev === 'object' ? JSON.stringify(ev) : String(ev)}
+                                  </span>
+                                );
+                              }
+                              const evFile = cleanRepoFilePath(parsed.file || parsed.filename || '');
+                              const evLine = parsed.line || parsed.line_number;
+                              const evRule = parsed.rule_id || parsed.test_id || parsed.code;
+                              const evSeverity = (parsed.severity || parsed.issue_severity || '').toUpperCase();
+                              const evMsg = parsed.message || parsed.issue_text || '';
+                              const evTarget = (parsed.target_line || '').trim();
+
+                              return (
+                                <div
+                                  key={i}
+                                  className="px-3 py-2 bg-slate-50/90 rounded-lg border border-slate-200/80 text-xs space-y-1"
+                                >
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {evRule && (
+                                      <span className="font-mono font-bold text-[10px] px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700">
+                                        {evRule}
+                                      </span>
+                                    )}
+                                    {evSeverity && (
+                                      <span className="font-semibold text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                        {evSeverity}
+                                      </span>
+                                    )}
+                                    {evFile && (
+                                      <span className="font-mono text-[11px] text-slate-700 font-medium">
+                                        {evFile}{evLine ? `:${evLine}` : ''}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {evMsg && <p className="text-slate-600 text-[11px] leading-snug">{evMsg}</p>}
+                                  {evTarget && (
+                                    <code className="block bg-slate-900/95 text-slate-200 px-2 py-1 rounded text-[10px] font-mono overflow-x-auto whitespace-pre">
+                                      {evTarget}
+                                    </code>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       )}
@@ -699,9 +811,14 @@ export const AnalysisReportPage = () => {
                     {fixState.open && (
                       <div className="border-t border-violet-100 rounded-b-2xl overflow-hidden">
                         <div className="flex items-center justify-between px-6 py-2.5 bg-violet-50 border-b border-violet-100">
-                          <span className="flex items-center gap-1.5 text-[11px] font-bold text-violet-800">
+                          <span className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-violet-800">
                             <Sparkles className="w-3.5 h-3.5" />
                             SHAP-Informed AI Fix
+                            {recFinding.file && (
+                              <span className="font-mono font-medium text-[10px] text-violet-700 bg-violet-100 px-1.5 py-0.5 rounded">
+                                {cleanRepoFilePath(recFinding.file)}:{recFinding.line}
+                              </span>
+                            )}
                             <span className="ml-1 px-1.5 py-0.5 rounded bg-violet-200 text-violet-700 text-[10px]">
                               {llmStatus?.provider || 'Gemini'}
                             </span>
@@ -750,15 +867,7 @@ export const AnalysisReportPage = () => {
                           )}
 
                           {fixState.result?.fixed_code && (
-                            <div className="space-y-1">
-                              <p className="font-bold text-slate-800 flex items-center gap-1.5">
-                                <Code2 className="w-3.5 h-3.5 text-emerald-600" />
-                                Suggested Fix
-                              </p>
-                              <pre className="bg-slate-900 text-emerald-300 rounded-lg p-4 text-[11px] leading-relaxed overflow-x-auto font-mono whitespace-pre-wrap">
-                                {fixState.result.fixed_code}
-                              </pre>
-                            </div>
+                            <SuggestedFixView fixedCode={fixState.result.fixed_code} finding={recFinding} />
                           )}
 
                           {fixState.result?.risk_reduction_rationale && (
@@ -983,7 +1092,7 @@ export const AnalysisReportPage = () => {
                               <StatusBadge status={finding.severity} type="severity" className="text-[10px] py-0.5 px-2" />
                             </td>
                             <td className="px-4 py-3 font-mono text-[11px] text-slate-600 max-w-xs truncate" title={finding.file}>
-                              {finding.file}:{finding.line}
+                              {cleanRepoFilePath(finding.file)}:{finding.line}
                             </td>
                             <td className="px-4 py-3 font-mono text-[11px] font-semibold text-slate-700 whitespace-nowrap">
                               {finding.rule}
@@ -1097,17 +1206,9 @@ export const AnalysisReportPage = () => {
                                         </div>
                                       )}
 
-                                      {/* Fixed code */}
+                                      {/* Fixed code / Diff preview */}
                                       {fixState.result.fixed_code && (
-                                        <div className="space-y-1">
-                                          <p className="font-bold text-slate-800 flex items-center gap-1.5">
-                                            <Code2 className="w-3.5 h-3.5 text-emerald-600" />
-                                            Suggested Fix
-                                          </p>
-                                          <pre className="bg-slate-900 text-emerald-300 rounded-lg p-4 text-[11px] leading-relaxed overflow-x-auto font-mono whitespace-pre-wrap">
-                                            {fixState.result.fixed_code}
-                                          </pre>
-                                        </div>
+                                        <SuggestedFixView fixedCode={fixState.result.fixed_code} finding={finding} />
                                       )}
 
                                       {/* Risk rationale */}

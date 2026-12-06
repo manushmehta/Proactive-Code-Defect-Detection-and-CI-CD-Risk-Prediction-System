@@ -118,6 +118,46 @@ def test_apply_patch_to_file_single_and_multiline():
     assert "    total = sum(items)\n    return total\n" in reversed_range
     assert "for x in items" not in reversed_range
 
+    # Stripped-first multi-line snippet (e.g. col-0 first line, 8-space body, 4-space sibling)
+    urlopen_orig = (
+        "def _github(path: str):\n"
+        "    request = Request(path)\n"
+        "    with urlopen(request) as response: # noqa: S310\n"
+        "        return json.load(response)\n"
+    )
+    stripped_urlopen = (
+        'if not request.full_url.startswith("https://"):\n'
+        '        raise ValueError("Only HTTPS URLs are permitted")\n'
+        '    with urlopen(request) as response:'
+    )
+    patched_urlopen = apply_patch_to_file(urlopen_orig, stripped_urlopen, start_line=3, end_line=3)
+    assert '    if not request.full_url.startswith("https://"):\n' in patched_urlopen
+    assert '        raise ValueError("Only HTTPS URLs are permitted")\n' in patched_urlopen
+    assert '    with urlopen(request) as response:\n' in patched_urlopen
+
+
+def test_llm_parse_preserves_multiline_dedent():
+    from explainability.llm_autofix import _parse_llm_response
+
+    raw = (
+        "**1. Problem Explanation**\n"
+        "Unvalidated URL scheme.\n\n"
+        "**2. Fixed Code**\n"
+        "```python\n"
+        '    if not request.full_url.startswith("https://"):\n'
+        '        raise ValueError("Only HTTPS URLs are permitted")\n'
+        "    with urlopen(request) as response:\n"
+        "```\n\n"
+        "**3. Risk Reduction Rationale**\n"
+        "Reduces SSRF risk."
+    )
+    parsed = _parse_llm_response(raw)
+    assert parsed["fixed_code"] == (
+        'if not request.full_url.startswith("https://"):\n'
+        '    raise ValueError("Only HTTPS URLs are permitted")\n'
+        "with urlopen(request) as response:"
+    )
+
 
 def test_github_push_request_line_range_fields():
     from backend.routes.analysis_routes import GitHubPushRequest

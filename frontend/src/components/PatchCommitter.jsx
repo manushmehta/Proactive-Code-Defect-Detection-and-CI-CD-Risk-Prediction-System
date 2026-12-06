@@ -79,12 +79,16 @@ function alignSnippetIndentation(snippet, referenceLine = '') {
   const firstIndent = (firstNonEmpty.match(/^[ \t]*/) || [''])[0].length;
   const restIndents = nonEmpty.slice(1).map((l) => (l.match(/^[ \t]*/) || [''])[0].length);
 
+  const minRest = restIndents.length > 0 ? Math.min(...restIndents) : 0;
+  const maxRest = restIndents.length > 0 ? Math.max(...restIndents) : 0;
+  const lastRest = restIndents.length > 0 ? restIndents[restIndents.length - 1] : 0;
   const onlyFirstStripped =
     indentLen > 0 &&
     firstIndent === 0 &&
     restIndents.length > 0 &&
-    (Math.min(...restIndents) > indentLen ||
-      (Math.min(...restIndents) === indentLen && !firstNonEmpty.trimEnd().endsWith(':')));
+    (minRest > indentLen ||
+      (minRest === indentLen && !firstNonEmpty.trimEnd().endsWith(':')) ||
+      (restIndents.length >= 2 && minRest === indentLen && maxRest > indentLen && lastRest === indentLen));
 
   return snippetLines.map((line) => {
     if (!line.trim()) return '';
@@ -175,6 +179,109 @@ function buildPatchDiffPreview({ codeSnippet, targetLine, lineNumber, startLine,
   };
 }
 
+/**
+ * Reusable red/green unified diff viewer for before/after patch previews.
+ */
+export const PatchDiffPreview = ({
+  codeSnippet = '',
+  targetLine = '',
+  lineNumber = null,
+  startLine = '',
+  endLine = '',
+  fixedCode = '',
+}) => {
+  const diffPreview = useMemo(
+    () =>
+      buildPatchDiffPreview({
+        codeSnippet,
+        targetLine,
+        lineNumber,
+        startLine: startLine || lineNumber,
+        endLine: endLine || startLine || lineNumber,
+        fixedCode,
+      }),
+    [codeSnippet, targetLine, lineNumber, startLine, endLine, fixedCode]
+  );
+
+  return (
+    <div className="rounded-xl border border-slate-800 overflow-hidden bg-slate-950">
+      <div className="flex items-center justify-between px-3 py-2 bg-slate-900 border-b border-slate-800 text-[11px]">
+        <div className="flex items-center gap-2 text-slate-200 font-semibold">
+          <FileDiff className="w-3.5 h-3.5 text-emerald-400" />
+          <span>Before / After Diff Preview</span>
+          <span className="font-mono text-[10px] text-slate-400 bg-slate-800 px-1.5 py-0.5 rounded">
+            {diffPreview.rangeEnd > diffPreview.rangeStart
+              ? `Lines ${diffPreview.rangeStart}–${diffPreview.rangeEnd}`
+              : `Line ${diffPreview.rangeStart}`}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 font-mono text-[10px]">
+          <span className="px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800/60">
+            -{diffPreview.removedLines.length}
+          </span>
+          <span className="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800/60">
+            +{diffPreview.addedLines.length}
+          </span>
+        </div>
+      </div>
+
+      <div className="p-2 font-mono text-[11px] leading-relaxed overflow-x-auto max-h-64 overflow-y-auto space-y-0.5">
+        {!diffPreview.hasOriginalContext && (
+          <div className="px-2 py-1 text-[10px] text-slate-400 italic">
+            Original line context unavailable for this finding; previewing lines to insert:
+          </div>
+        )}
+
+        {diffPreview.contextBefore.map((ctx) => (
+          <div key={`before-${ctx.lineNum}`} className="flex items-start px-2 py-0.5 text-slate-400">
+            <span className="w-9 flex-shrink-0 text-right pr-2 select-none text-slate-600">
+              {ctx.lineNum}
+            </span>
+            <span className="w-4 flex-shrink-0 select-none"> </span>
+            <span className="whitespace-pre">{ctx.text}</span>
+          </div>
+        ))}
+
+        {diffPreview.removedLines.map((rem) => (
+          <div
+            key={`rem-${rem.lineNum}`}
+            className="flex items-start px-2 py-0.5 bg-rose-950/60 text-rose-200 border-l-2 border-rose-500"
+          >
+            <span className="w-9 flex-shrink-0 text-right pr-2 select-none text-rose-400/80">
+              {rem.lineNum}
+            </span>
+            <span className="w-4 flex-shrink-0 select-none text-rose-400 font-bold">-</span>
+            <span className="whitespace-pre">{rem.text}</span>
+          </div>
+        ))}
+
+        {diffPreview.addedLines.map((addLine, idx) => (
+          <div
+            key={`add-${idx}`}
+            className="flex items-start px-2 py-0.5 bg-emerald-950/60 text-emerald-200 border-l-2 border-emerald-500"
+          >
+            <span className="w-9 flex-shrink-0 text-right pr-2 select-none text-emerald-500/70">
+              +
+            </span>
+            <span className="w-4 flex-shrink-0 select-none text-emerald-400 font-bold">+</span>
+            <span className="whitespace-pre">{addLine}</span>
+          </div>
+        ))}
+
+        {diffPreview.contextAfter.map((ctx) => (
+          <div key={`after-${ctx.lineNum}`} className="flex items-start px-2 py-0.5 text-slate-400">
+            <span className="w-9 flex-shrink-0 text-right pr-2 select-none text-slate-600">
+              {ctx.lineNum}
+            </span>
+            <span className="w-4 flex-shrink-0 select-none"> </span>
+            <span className="whitespace-pre">{ctx.text}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 export const PatchCommitter = ({
   filePath = '',
   fixedCode = '',
@@ -220,19 +327,6 @@ export const PatchCommitter = ({
       setEndLine(lnStr);
     }
   }, [lineNumber, startLine, endLine]);
-
-  const diffPreview = useMemo(
-    () =>
-      buildPatchDiffPreview({
-        codeSnippet,
-        targetLine,
-        lineNumber,
-        startLine,
-        endLine,
-        fixedCode,
-      }),
-    [codeSnippet, targetLine, lineNumber, startLine, endLine, fixedCode]
-  );
 
   const handleSubmit = async (e) => {
     e?.preventDefault();
@@ -502,81 +596,14 @@ export const PatchCommitter = ({
             </div>
 
             {/* Before / After Diff Preview */}
-            <div className="rounded-xl border border-slate-800 overflow-hidden bg-slate-950">
-              <div className="flex items-center justify-between px-3 py-2 bg-slate-900 border-b border-slate-800 text-[11px]">
-                <div className="flex items-center gap-2 text-slate-200 font-semibold">
-                  <FileDiff className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Before / After Diff Preview</span>
-                  <span className="font-mono text-[10px] text-slate-400 bg-slate-800 px-1.5 py-0.5 rounded">
-                    {diffPreview.rangeEnd > diffPreview.rangeStart
-                      ? `Lines ${diffPreview.rangeStart}–${diffPreview.rangeEnd}`
-                      : `Line ${diffPreview.rangeStart}`}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 font-mono text-[10px]">
-                  <span className="px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800/60">
-                    -{diffPreview.removedLines.length}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800/60">
-                    +{diffPreview.addedLines.length}
-                  </span>
-                </div>
-              </div>
-
-              <div className="p-2 font-mono text-[11px] leading-relaxed overflow-x-auto max-h-64 overflow-y-auto space-y-0.5">
-                {!diffPreview.hasOriginalContext && (
-                  <div className="px-2 py-1 text-[10px] text-slate-400 italic">
-                    Original line context unavailable for this finding; previewing lines to insert:
-                  </div>
-                )}
-
-                {diffPreview.contextBefore.map((ctx) => (
-                  <div key={`before-${ctx.lineNum}`} className="flex items-start px-2 py-0.5 text-slate-400">
-                    <span className="w-9 flex-shrink-0 text-right pr-2 select-none text-slate-600">
-                      {ctx.lineNum}
-                    </span>
-                    <span className="w-4 flex-shrink-0 select-none"> </span>
-                    <span className="whitespace-pre">{ctx.text}</span>
-                  </div>
-                ))}
-
-                {diffPreview.removedLines.map((rem) => (
-                  <div
-                    key={`rem-${rem.lineNum}`}
-                    className="flex items-start px-2 py-0.5 bg-rose-950/60 text-rose-200 border-l-2 border-rose-500"
-                  >
-                    <span className="w-9 flex-shrink-0 text-right pr-2 select-none text-rose-400/80">
-                      {rem.lineNum}
-                    </span>
-                    <span className="w-4 flex-shrink-0 select-none text-rose-400 font-bold">-</span>
-                    <span className="whitespace-pre">{rem.text}</span>
-                  </div>
-                ))}
-
-                {diffPreview.addedLines.map((addLine, idx) => (
-                  <div
-                    key={`add-${idx}`}
-                    className="flex items-start px-2 py-0.5 bg-emerald-950/60 text-emerald-200 border-l-2 border-emerald-500"
-                  >
-                    <span className="w-9 flex-shrink-0 text-right pr-2 select-none text-emerald-500/70">
-                      +
-                    </span>
-                    <span className="w-4 flex-shrink-0 select-none text-emerald-400 font-bold">+</span>
-                    <span className="whitespace-pre">{addLine}</span>
-                  </div>
-                ))}
-
-                {diffPreview.contextAfter.map((ctx) => (
-                  <div key={`after-${ctx.lineNum}`} className="flex items-start px-2 py-0.5 text-slate-400">
-                    <span className="w-9 flex-shrink-0 text-right pr-2 select-none text-slate-600">
-                      {ctx.lineNum}
-                    </span>
-                    <span className="w-4 flex-shrink-0 select-none"> </span>
-                    <span className="whitespace-pre">{ctx.text}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <PatchDiffPreview
+              codeSnippet={codeSnippet}
+              targetLine={targetLine}
+              lineNumber={lineNumber}
+              startLine={startLine}
+              endLine={endLine}
+              fixedCode={fixedCode}
+            />
 
             {/* PR Title */}
             <div>

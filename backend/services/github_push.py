@@ -246,6 +246,12 @@ def apply_patch_to_file(
         and (
             min(rest_indents) > indent_len
             or (min(rest_indents) == indent_len and not first_non_empty.rstrip().endswith(":"))
+            or (
+                len(rest_indents) >= 2
+                and min(rest_indents) == indent_len
+                and max(rest_indents) > indent_len
+                and rest_indents[-1] == indent_len
+            )
         )
     )
 
