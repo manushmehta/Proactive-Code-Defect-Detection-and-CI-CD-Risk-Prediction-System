@@ -80,6 +80,25 @@ class TestStaticAnalyzer(unittest.TestCase):
         self.assertIn("Incompatible types", match.group("message"))
         self.assertEqual(match.group("code"), "assignment")
 
+    def test_mypy_note_lines_folded_into_parent_finding(self):
+        from analyzer.mypy_analyzer import parse_mypy_lines
+
+        stdout_lines = [
+            'users.py:3: error: No overload variant of "__getitem__" of "list" matches argument type "str"  [call-overload]',
+            "users.py:3: note: Possible overload variants:",
+            "users.py:3: note:     def __getitem__(self, SupportsIndex, /) -> int",
+            "users.py:3: note:     def __getitem__(self, slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None], /) -> list",
+            'calculator.py:3: error: Incompatible return value type (got "float", expected "int")  [return-value]',
+        ]
+        findings, errors, by_severity, by_code = parse_mypy_lines(stdout_lines)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(findings), 2)
+        self.assertEqual(findings[0]["file"], "users.py")
+        self.assertEqual(len(findings[0]["notes"]), 3)
+        self.assertEqual(findings[1]["file"], "calculator.py")
+        self.assertEqual(by_severity, {"error": 2})
+        self.assertEqual(by_code, {"call-overload": 1, "return-value": 1})
+
     def test_ruff_categorization(self):
         self.assertEqual(_get_category_for_code("E501"), "pycodestyle-Error")
         self.assertEqual(_get_category_for_code("W292"), "pycodestyle-Warning")

@@ -504,6 +504,18 @@ export const pushFixToGitHub = async (payload) => {
   return response.data;
 };
 
+/**
+ * Batch One-Click Patch Committer:
+ * Push multiple AI-generated fixes onto one branch and open a single Pull Request.
+ */
+export const pushBatchFixesToGitHub = async (payload) => {
+  const response = await apiClient.post(
+    '/api/analysis/github-push-batch',
+    payload
+  );
+  return response.data;
+};
+
 // ─── Default Export ───────────────────────────────────────────────────────────
 
 export default apiClient;

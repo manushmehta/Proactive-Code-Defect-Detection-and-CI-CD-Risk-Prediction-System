@@ -455,6 +455,84 @@ async def push_fix_to_github(
     )
 
 
+class BatchPatchItemBody(PydanticBaseModel):
+    """Single patch entry in a batch PR request."""
+    file_path: str
+    fixed_code: str
+    line_number: int | None = None
+    start_line: int | None = None
+    end_line: int | None = None
+    rule_id: str = ""
+
+
+class GitHubBatchPushRequest(PydanticBaseModel):
+    """Commit multiple AI-generated fixes onto one branch & single Pull Request."""
+    github_token: str
+    repo: str
+    patches: list[BatchPatchItemBody]
+    base_branch: str = "main"
+    fix_branch: str = ""
+    pr_title: str = ""
+    pr_body: str = ""
+
+
+@router.post("/github-push-batch", response_model=GitHubPushResponse)
+async def push_batch_fixes_to_github(
+    body: GitHubBatchPushRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Push multiple AI-generated patches together in one branch and one Pull Request."""
+    from backend.services.github_push import (
+        BatchPatchItem,
+        PushBatchFixRequest,
+        push_batch_fixes_and_create_pr,
+    )
+
+    if not body.patches:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one patch is required.",
+        )
+
+    req = PushBatchFixRequest(
+        github_token=body.github_token,
+        repo=body.repo,
+        patches=[
+            BatchPatchItem(
+                file_path=p.file_path,
+                fixed_code=p.fixed_code,
+                line_number=p.line_number,
+                start_line=p.start_line,
+                end_line=p.end_line,
+                rule_id=p.rule_id,
+            )
+            for p in body.patches
+        ],
+        base_branch=body.base_branch,
+        fix_branch=body.fix_branch,
+        pr_title=body.pr_title,
+        pr_body=body.pr_body,
+    )
+
+    loop = asyncio.get_event_loop()
+    result = await loop.run_in_executor(None, push_batch_fixes_and_create_pr, req)
+
+    if not result.success:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"GitHub batch push failed: {result.error}",
+        )
+
+    return GitHubPushResponse(
+        success=result.success,
+        pr_url=result.pr_url,
+        pr_number=result.pr_number,
+        branch_created=result.branch_created,
+        commit_sha=result.commit_sha,
+        error=result.error,
+    )
+
+
 # ─── GitHub Webhook PR Bot Endpoint ──────────────────────────────────────────
 
 from fastapi import Request

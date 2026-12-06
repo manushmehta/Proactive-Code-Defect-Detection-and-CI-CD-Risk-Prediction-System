@@ -40,6 +40,57 @@ def is_mypy_available() -> bool:
         return False
 
 
+def parse_mypy_lines(
+    lines: List[str],
+) -> tuple[List[Dict[str, Any]], List[str], Dict[str, int], Dict[str, int]]:
+    """Parse mypy stdout lines, folding `note:` continuation lines onto the preceding finding."""
+    findings: List[Dict[str, Any]] = []
+    errors: List[str] = []
+    by_severity: Dict[str, int] = {}
+    by_code: Dict[str, int] = {}
+
+    for line in lines:
+        line_clean = line.strip()
+        if not line_clean:
+            continue
+
+        match = MYPY_LINE_PATTERN.match(line_clean)
+        if match:
+            item_file = match.group("file").strip()
+            item_line = int(match.group("line"))
+            item_col = int(match.group("col")) if match.group("col") else 0
+            severity = match.group("severity").lower()
+            message = match.group("message").strip()
+            code = match.group("code") or "general"
+
+            # Fold mypy `note:` continuation lines (e.g. overload variants, hints) onto the
+            # preceding finding on the same file instead of duplicating error cards.
+            if severity == "note" and findings and findings[-1]["file"] == item_file:
+                notes = findings[-1].setdefault("notes", [])
+                notes.append(message)
+                continue
+
+            findings.append(
+                {
+                    "file": item_file,
+                    "line": item_line,
+                    "column": item_col,
+                    "severity": severity,
+                    "message": message,
+                    "error_code": code,
+                }
+            )
+
+            by_severity[severity] = by_severity.get(severity, 0) + 1
+            by_code[code] = by_code.get(code, 0) + 1
+        else:
+            # Check for non-standard fatal error messages from mypy
+            if "error:" in line_clean.lower() and not line_clean.startswith("Success:"):
+                errors.append(line_clean)
+
+    return findings, errors, by_severity, by_code
+
+
 def run_mypy(
     target_path: Union[str, Path],
     config_file: Optional[Union[str, Path]] = None,
@@ -133,46 +184,11 @@ def run_mypy(
             "errors": [f"Unexpected error running mypy: {exc}"],
         }
 
-    findings: List[Dict[str, Any]] = []
+    findings, parsed_errors, by_severity, by_code = parse_mypy_lines(proc.stdout.splitlines())
     errors: List[str] = []
-    by_severity: Dict[str, int] = {}
-    by_code: Dict[str, int] = {}
-
     if proc.stderr.strip():
         errors.append(proc.stderr.strip())
-
-    lines = proc.stdout.splitlines()
-    for line in lines:
-        line_clean = line.strip()
-        if not line_clean:
-            continue
-
-        match = MYPY_LINE_PATTERN.match(line_clean)
-        if match:
-            item_file = match.group("file").strip()
-            item_line = int(match.group("line"))
-            item_col = int(match.group("col")) if match.group("col") else 0
-            severity = match.group("severity").lower()
-            message = match.group("message").strip()
-            code = match.group("code") or "general"
-
-            findings.append(
-                {
-                    "file": item_file,
-                    "line": item_line,
-                    "column": item_col,
-                    "severity": severity,
-                    "message": message,
-                    "error_code": code,
-                }
-            )
-
-            by_severity[severity] = by_severity.get(severity, 0) + 1
-            by_code[code] = by_code.get(code, 0) + 1
-        else:
-            # Check for non-standard fatal error messages from mypy
-            if "error:" in line_clean.lower() and not line_clean.startswith("Success:"):
-                errors.append(line_clean)
+    errors.extend(parsed_errors)
 
     # Determine status:
     # returncode 0 = clean or notes only

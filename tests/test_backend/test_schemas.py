@@ -201,3 +201,29 @@ def test_github_push_request_line_range_fields():
     )
     assert req.start_line == 10
     assert req.end_line == 14
+
+
+def test_apply_multiple_patches_to_file_bottom_to_top():
+    from backend.services.github_push import BatchPatchItem, apply_multiple_patches_to_file
+
+    original = (
+        "def run():\n"
+        "    if cond:\n"
+        "        x = 1\n"
+        "    else\n"
+        "        x = 2\n"
+        "    print('a' x)\n"
+        "    print('b' x)\n"
+    )
+    patches = [
+        BatchPatchItem(file_path="a.py", fixed_code="else:", line_number=4, start_line=4, end_line=4),
+        BatchPatchItem(file_path="a.py", fixed_code="print('a', x)", line_number=6, start_line=6, end_line=6),
+        BatchPatchItem(file_path="a.py", fixed_code="print('b', x)", line_number=7, start_line=7, end_line=7),
+        # Duplicate line 6 entry should be ignored safely
+        BatchPatchItem(file_path="a.py", fixed_code="print('dup')", line_number=6, start_line=6, end_line=6),
+    ]
+    result = apply_multiple_patches_to_file(original, patches)
+    assert "    else:\n" in result
+    assert "    print('a', x)\n" in result
+    assert "    print('b', x)\n" in result
+    assert "dup" not in result

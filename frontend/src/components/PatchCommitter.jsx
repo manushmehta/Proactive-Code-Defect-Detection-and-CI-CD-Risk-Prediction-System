@@ -12,7 +12,7 @@ import {
   Sparkles,
   FileDiff,
 } from 'lucide-react';
-import { pushFixToGitHub, extractApiError } from '../api/client';
+import { pushFixToGitHub, pushBatchFixesToGitHub, extractApiError } from '../api/client';
 
 /**
  * Extracts "owner/repo" from a GitHub URL or returns the input if already in that format.
@@ -653,6 +653,300 @@ export const PatchCommitter = ({
                     <>
                       <GitPullRequest className="w-3.5 h-3.5" />
                       Submit Pull Request
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const BatchPatchCommitter = ({
+  patches = [],
+  repoUrl = '',
+  defaultBaseBranch = 'main',
+}) => {
+  const [showForm, setShowForm] = useState(false);
+  const [token, setToken] = useState(() => localStorage.getItem('github_pat') || '');
+  const [rememberToken, setRememberToken] = useState(true);
+  const [repo, setRepo] = useState(() => extractOwnerRepo(repoUrl));
+  const [baseBranch, setBaseBranch] = useState(defaultBaseBranch);
+  const [fixBranch, setFixBranch] = useState('ai-fix/batch-remediation');
+  const [prTitle, setPrTitle] = useState(
+    () => `[AI Fix] Batch remediation (${patches.length} fixes)`
+  );
+  const [previewIdx, setPreviewIdx] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!repo && repoUrl) {
+      setRepo(extractOwnerRepo(repoUrl));
+    }
+  }, [repoUrl, repo]);
+
+  useEffect(() => {
+    setPrTitle(`[AI Fix] Batch remediation (${patches.length} fixes)`);
+    if (previewIdx >= patches.length) {
+      setPreviewIdx(0);
+    }
+  }, [patches.length, previewIdx]);
+
+  if (!patches || patches.length < 2) return null;
+
+  const uniqueFiles = Array.from(new Set(patches.map((p) => cleanRepoFilePath(p.file_path))));
+  const activePatch = patches[previewIdx] || patches[0];
+
+  const handleSubmit = async (e) => {
+    e?.preventDefault();
+    if (!token.trim()) {
+      setError('Please provide a GitHub Personal Access Token.');
+      return;
+    }
+    if (!repo.trim() || !repo.includes('/')) {
+      setError('Please provide a valid GitHub repository in "owner/repo" format (e.g. psf/requests).');
+      return;
+    }
+
+    if (rememberToken) {
+      localStorage.setItem('github_pat', token.trim());
+    } else {
+      localStorage.removeItem('github_pat');
+    }
+
+    setLoading(true);
+    setError('');
+    setResult(null);
+
+    try {
+      const response = await pushBatchFixesToGitHub({
+        github_token: token.trim(),
+        repo: repo.trim(),
+        patches: patches.map((p) => ({
+          file_path: cleanRepoFilePath(p.file_path),
+          fixed_code: p.fixed_code,
+          line_number: p.line_number || null,
+          start_line: p.start_line || p.line_number || null,
+          end_line: p.end_line || p.start_line || p.line_number || null,
+          rule_id: p.rule_id || '',
+        })),
+        base_branch: baseBranch.trim() || 'main',
+        fix_branch: fixBranch.trim() || 'ai-fix/batch-remediation',
+        pr_title: prTitle.trim(),
+      });
+      setResult(response);
+    } catch (err) {
+      setError(extractApiError(err, 'Failed to push batch fixes to GitHub'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="pt-2">
+      {!showForm ? (
+        <button
+          type="button"
+          onClick={() => setShowForm(true)}
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white shadow-2xs transition-colors cursor-pointer"
+        >
+          <GitPullRequest className="w-3.5 h-3.5" />
+          Commit All {patches.length} Fixes in One PR ({uniqueFiles.length}{' '}
+          {uniqueFiles.length === 1 ? 'file' : 'files'})
+          <ChevronDown className="w-3 h-3 ml-0.5" />
+        </button>
+      ) : (
+        <div className="rounded-xl border border-emerald-300 bg-emerald-50/60 p-4 space-y-3.5 text-xs text-slate-800">
+          <div className="flex items-center justify-between border-b border-emerald-200/70 pb-2">
+            <div className="flex items-center gap-2">
+              <div className="p-1 rounded-md bg-emerald-100 text-emerald-800">
+                <GitPullRequest className="w-4 h-4" />
+              </div>
+              <div>
+                <h4 className="font-bold text-slate-900 text-xs">
+                  Batch Patch Committer — {patches.length} Fixes in 1 Pull Request
+                </h4>
+                <p className="text-[11px] text-slate-600">
+                  Files: {uniqueFiles.join(', ')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowForm(false)}
+              className="text-slate-400 hover:text-slate-600 text-xs font-medium px-2 py-1 cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+
+          {result?.success && (
+            <div className="bg-emerald-100/80 border border-emerald-300 rounded-lg p-3 space-y-1.5">
+              <div className="flex items-center gap-1.5 font-bold text-emerald-900 text-xs">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                Batch Pull Request Opened!
+              </div>
+              <p className="text-[11px] text-emerald-800">
+                All {patches.length} fixes were committed to{' '}
+                <code className="font-mono bg-emerald-200/60 px-1 py-0.5 rounded font-semibold">
+                  {result.branch_created}
+                </code>
+                .
+              </p>
+              <a
+                href={result.pr_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs shadow-2xs transition-colors"
+              >
+                View PR #{result.pr_number} on GitHub
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          )}
+
+          {error && (
+            <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-rose-800 space-y-1">
+              <div className="flex items-center gap-1.5 font-bold text-xs">
+                <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+                Batch GitHub Push Failed
+              </div>
+              <p className="text-[11px] pl-5">{error}</p>
+            </div>
+          )}
+
+          {/* Patch selector tabs for previewing each patch in the batch */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-1.5">
+              {patches.map((p, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setPreviewIdx(idx)}
+                  className={`px-2 py-1 rounded-md text-[10px] font-mono border cursor-pointer transition-colors ${
+                    idx === previewIdx
+                      ? 'bg-emerald-700 text-white border-emerald-700 font-semibold'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  {cleanRepoFilePath(p.file_path)}:{p.line_number || '?'}
+                </button>
+              ))}
+            </div>
+            {activePatch && (
+              <PatchDiffPreview
+                codeSnippet={activePatch.code_snippet || ''}
+                targetLine={activePatch.target_line || ''}
+                lineNumber={activePatch.line_number || null}
+                startLine={activePatch.start_line || activePatch.line_number || null}
+                endLine={activePatch.end_line || activePatch.start_line || activePatch.line_number || null}
+                fixedCode={activePatch.fixed_code}
+              />
+            )}
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Target Repository <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={repo}
+                  onChange={(e) => setRepo(e.target.value)}
+                  placeholder="owner/repo"
+                  required
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 font-mono text-[11px]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  GitHub Personal Access Token <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type="password"
+                    value={token}
+                    onChange={(e) => setToken(e.target.value)}
+                    placeholder="ghp_xxxxxxxxxxxxxxxxxxxx"
+                    required
+                    className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 font-mono text-[11px]"
+                  />
+                  <Key className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">Base Branch</label>
+                <input
+                  type="text"
+                  value={baseBranch}
+                  onChange={(e) => setBaseBranch(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 font-mono text-[11px]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">Fix Branch</label>
+                <input
+                  type="text"
+                  value={fixBranch}
+                  onChange={(e) => setFixBranch(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 font-mono text-[11px]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">Pull Request Title</label>
+              <input
+                type="text"
+                value={prTitle}
+                onChange={(e) => setPrTitle(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-[11px]"
+              />
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={rememberToken}
+                  onChange={(e) => setRememberToken(e.target.checked)}
+                  className="rounded text-emerald-600 border-slate-300"
+                />
+                Remember token locally in this browser
+              </label>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowForm(false)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-100 text-xs font-medium cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading || !token.trim() || !repo.trim()}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white shadow-2xs transition-colors cursor-pointer"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Committing Batch PR…
+                    </>
+                  ) : (
+                    <>
+                      <GitPullRequest className="w-3.5 h-3.5" />
+                      Submit 1 PR for All {patches.length} Fixes
                     </>
                   )}
                 </button>

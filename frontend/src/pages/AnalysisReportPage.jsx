@@ -39,7 +39,11 @@ import {
 } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import LoadingSpinner from '../components/LoadingSpinner';
-import PatchCommitter, { PatchDiffPreview, cleanRepoFilePath } from '../components/PatchCommitter';
+import PatchCommitter, {
+  BatchPatchCommitter,
+  PatchDiffPreview,
+  cleanRepoFilePath,
+} from '../components/PatchCommitter';
 
 function parseEvidenceEntry(ev) {
   if (!ev) return null;
@@ -1002,6 +1006,38 @@ export const AnalysisReportPage = () => {
                               );
                             })}
                           </div>
+                          {(() => {
+                            const seenKeys = new Set();
+                            const readyRecPatches = [];
+                            fixableItems.forEach((item) => {
+                              const st = autofixStates[item.finding.id];
+                              const fc = st?.result?.fixed_code;
+                              if (!fc) return;
+                              const key = `${cleanRepoFilePath(item.finding.file)}:${item.finding.line}`;
+                              if (seenKeys.has(key)) return;
+                              seenKeys.add(key);
+                              readyRecPatches.push({
+                                file_path: item.finding.file,
+                                fixed_code: fc,
+                                line_number: item.finding.line,
+                                start_line: item.finding.line,
+                                end_line: item.finding.line,
+                                rule_id: item.finding.rule,
+                                target_line: item.finding.target_line || '',
+                                code_snippet: item.finding.code_snippet || '',
+                              });
+                            });
+                            if (readyRecPatches.length < 2) return null;
+                            return (
+                              <div className="pt-2">
+                                <BatchPatchCommitter
+                                  patches={readyRecPatches}
+                                  repoUrl={report.git_url || ''}
+                                  defaultBaseBranch={report.branch || 'main'}
+                                />
+                              </div>
+                            );
+                          })()}
                         </div>
                       )}
                     </div>
@@ -1391,6 +1427,39 @@ export const AnalysisReportPage = () => {
                 )}
               </div>
             )}
+
+            {(() => {
+              const seenStatic = new Set();
+              const readyStaticPatches = [];
+              unifiedFindings.forEach((f) => {
+                const st = autofixStates[f.id];
+                const fc = st?.result?.fixed_code;
+                if (!fc) return;
+                const key = `${cleanRepoFilePath(f.file)}:${f.line}`;
+                if (seenStatic.has(key)) return;
+                seenStatic.add(key);
+                readyStaticPatches.push({
+                  file_path: f.file,
+                  fixed_code: fc,
+                  line_number: f.line,
+                  start_line: f.line,
+                  end_line: f.line,
+                  rule_id: f.rule,
+                  target_line: f.target_line || '',
+                  code_snippet: f.code_snippet || '',
+                });
+              });
+              if (readyStaticPatches.length < 2) return null;
+              return (
+                <div className="pt-2 border-t border-slate-100">
+                  <BatchPatchCommitter
+                    patches={readyStaticPatches}
+                    repoUrl={report.git_url || ''}
+                    defaultBaseBranch={report.branch || 'main'}
+                  />
+                </div>
+              );
+            })()}
           </div>
 
           {/* Complexity Metrics Table (Radon) */}

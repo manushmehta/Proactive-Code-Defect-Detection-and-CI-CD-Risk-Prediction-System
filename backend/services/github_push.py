@@ -50,6 +50,29 @@ class PushFixRequest:
 
 
 @dataclass
+class BatchPatchItem:
+    """Single file/line patch included in a batch Pull Request."""
+    file_path: str
+    fixed_code: str
+    line_number: int | None = None
+    start_line: int | None = None
+    end_line: int | None = None
+    rule_id: str = ""
+
+
+@dataclass
+class PushBatchFixRequest:
+    """Commit multiple AI-generated patches together into one branch & PR."""
+    github_token: str
+    repo: str
+    patches: list[BatchPatchItem]
+    base_branch: str = "main"
+    fix_branch: str = ""
+    pr_title: str = ""
+    pr_body: str = ""
+
+
+@dataclass
 class PushFixResult:
     """What the endpoint returns to the frontend."""
     success: bool
@@ -483,5 +506,133 @@ def push_fix_and_create_pr(req: PushFixRequest) -> PushFixResult:
         return PushFixResult(success=False, error=msg)
     except Exception as exc:
         msg = f"Unexpected error during GitHub push: {exc}"
+        logger.exception(msg)
+        return PushFixResult(success=False, error=msg)
+
+
+def apply_multiple_patches_to_file(
+    original_content: str | None,
+    patches: list[BatchPatchItem],
+) -> str:
+    """
+    Apply multiple non-overlapping patches to one file in bottom-to-top line order
+    so earlier line numbers do not shift as blocks expand or shrink.
+    """
+    if not patches:
+        return original_content or ""
+
+    def _range_key(p: BatchPatchItem) -> tuple[int, int]:
+        s = int(p.start_line or p.line_number or 0)
+        e = int(p.end_line or s)
+        return (max(s, e), min(s, e))
+
+    ordered = sorted(patches, key=_range_key, reverse=True)
+    seen_ranges: set[tuple[int, int]] = set()
+    content = original_content
+
+    for p in ordered:
+        rk = _range_key(p)
+        if rk != (0, 0):
+            if rk in seen_ranges:
+                continue
+            seen_ranges.add(rk)
+        content = apply_patch_to_file(
+            content,
+            p.fixed_code,
+            line_number=p.line_number,
+            start_line=p.start_line,
+            end_line=p.end_line,
+        )
+
+    return content or ""
+
+
+def push_batch_fixes_and_create_pr(req: PushBatchFixRequest) -> PushFixResult:
+    """
+    Commit multiple patches (across one or multiple files) onto one fix branch
+    and open a single Pull Request.
+    """
+    if not req.patches:
+        return PushFixResult(success=False, error="No patches provided for batch commit.")
+
+    grouped: dict[str, list[BatchPatchItem]] = {}
+    for p in req.patches:
+        clean_path = clean_repo_file_path(p.file_path)
+        grouped.setdefault(clean_path, []).append(p)
+
+    file_list = list(grouped.keys())
+    fix_branch = req.fix_branch or (
+        _auto_branch_name(file_list[0]) if len(file_list) == 1 else "ai-fix/batch-remediation"
+    )
+    pr_title = req.pr_title or f"[AI Fix] Automated batch patch ({len(req.patches)} fixes across {len(file_list)} file(s))"
+
+    summary_bullets = []
+    for fpath, fpatches in grouped.items():
+        lines_desc = ", ".join(
+            f"L{p.start_line or p.line_number or '?'}"
+            + (f"-{p.end_line}" if p.end_line and p.end_line != (p.start_line or p.line_number) else "")
+            for p in fpatches
+        )
+        summary_bullets.append(f"- `{fpath}` ({lines_desc})")
+
+    pr_body = req.pr_body or (
+        "## 🤖 Batch AI-Generated Fixes\n\n"
+        f"Committed **{len(req.patches)}** patch(es) across **{len(file_list)}** file(s) "
+        f"from branch `{fix_branch}`.\n\n"
+        "### Modified Files\n"
+        + "\n".join(summary_bullets)
+        + "\n\n> *Always review AI-generated patches before merging.*"
+    )
+
+    try:
+        last_commit_sha = ""
+        with httpx.Client() as client:
+            base_sha = _get_branch_sha(client, req.repo, req.base_branch, req.github_token)
+            _create_branch(client, req.repo, fix_branch, base_sha, req.github_token)
+
+            for clean_path, file_patches in grouped.items():
+                _, base_content = _get_file_info(
+                    client, req.repo, clean_path, req.base_branch, req.github_token
+                )
+                file_sha, fix_content = _get_file_info(
+                    client, req.repo, clean_path, fix_branch, req.github_token
+                )
+                reference_content = base_content if base_content is not None else fix_content
+                content_to_commit = apply_multiple_patches_to_file(reference_content, file_patches)
+
+                last_commit_sha = _commit_file(
+                    client=client,
+                    repo=req.repo,
+                    file_path=clean_path,
+                    content=content_to_commit,
+                    branch=fix_branch,
+                    commit_message=f"fix: apply {len(file_patches)} AI patch(es) to {clean_path}",
+                    file_sha=file_sha,
+                    token=req.github_token,
+                )
+
+            pr_url, pr_number = _open_pull_request(
+                client=client,
+                repo=req.repo,
+                title=pr_title,
+                body=pr_body,
+                head_branch=fix_branch,
+                base_branch=req.base_branch,
+                token=req.github_token,
+            )
+
+        return PushFixResult(
+            success=True,
+            pr_url=pr_url,
+            pr_number=pr_number,
+            branch_created=fix_branch,
+            commit_sha=last_commit_sha,
+        )
+    except httpx.HTTPStatusError as exc:
+        msg = f"GitHub API error {exc.response.status_code}: {exc.response.text[:300]}"
+        logger.error(msg)
+        return PushFixResult(success=False, error=msg)
+    except Exception as exc:
+        msg = f"Unexpected error during batch GitHub push: {exc}"
         logger.exception(msg)
         return PushFixResult(success=False, error=msg)
