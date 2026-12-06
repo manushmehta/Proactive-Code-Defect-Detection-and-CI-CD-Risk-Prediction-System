@@ -329,6 +329,33 @@ export const extractApiError = (err, fallback = 'An unexpected error occurred.')
   return fallback;
 };
 
+/**
+ * Format an ISO timestamp (treating timezone-naive strings as UTC) in India Standard Time (IST).
+ */
+export const formatISTDate = (value, dateOnly = false) => {
+  if (!value) return '—';
+  let str = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(str) && !/[Z+\-]\d{2}:?\d{2}$|Z$/i.test(str)) {
+    str = `${str}Z`;
+  }
+  const date = new Date(str);
+  if (Number.isNaN(date.getTime())) return String(value);
+
+  const options = dateOnly
+    ? { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }
+    : {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true,
+      };
+  return `${date.toLocaleString('en-IN', options)}${dateOnly ? '' : ' IST'}`;
+};
+
 // ─── Response Interceptor: Handle Unauthorized Requests ───────────────────────
 apiClient.interceptors.response.use(
   (response) => response,

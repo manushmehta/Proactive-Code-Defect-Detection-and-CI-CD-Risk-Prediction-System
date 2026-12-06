@@ -12,7 +12,7 @@ import {
   AlertCircle,
   FolderGit2,
 } from 'lucide-react';
-import { getAnalysisHistory, getProjects } from '../api/client';
+import { getAnalysisHistory, getProjects, formatISTDate } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import LoadingSpinner from '../components/LoadingSpinner';
 
@@ -185,7 +185,7 @@ export const HistoryPage = () => {
                         </span>
                       </td>
                       <td className="px-6 py-4 text-xs text-slate-500">
-                        {run.started_at ? new Date(run.started_at).toLocaleString() : '—'}
+                        {run.started_at ? formatISTDate(run.started_at) : '—'}
                       </td>
                       <td className="px-6 py-4 text-xs text-slate-500">
                         {run.duration_seconds !== null && run.duration_seconds !== undefined

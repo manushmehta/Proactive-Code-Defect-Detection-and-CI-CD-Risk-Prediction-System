@@ -217,6 +217,23 @@ def generate_report(
     # Attach exact source snippets to every finding before temporary directories are removed
     _attach_code_snippets(path, ast_res, ruff_res, mypy_res, bandit_res)
 
+    # Populate syntax_errors_details in AST summary for UI inspection & filtering
+    ast_files = ast_res.get("findings", {}).get("files", {})
+    syntax_details = []
+    if isinstance(ast_files, dict):
+        for fpath, fdata in ast_files.items():
+            if isinstance(fdata, dict) and isinstance(fdata.get("syntax_error"), dict):
+                se = fdata["syntax_error"]
+                syntax_details.append({
+                    "file": fpath,
+                    "line": se.get("line", 1),
+                    "error": se.get("message", "Syntax parsing error"),
+                    "message": se.get("message", "Syntax parsing error"),
+                    "code_snippet": se.get("code_snippet", ""),
+                    "target_line": se.get("target_line", ""),
+                })
+    ast_res.setdefault("findings", {}).setdefault("summary", {})["syntax_errors_details"] = syntax_details
+
     # Tool statuses: explicitly distinguish zero findings vs tool failure/unavailable
     tool_status = {
         "ast": {

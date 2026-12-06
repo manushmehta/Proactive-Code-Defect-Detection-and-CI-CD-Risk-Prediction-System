@@ -103,6 +103,15 @@ class DefectPredictor:
         if model_path.is_file():
             self.model, self.model_metadata = load_model(model_path)
             logger.info("Loaded defect model from %s", model_path.resolve())
+            cls_name = type(self.model).__name__
+            display_map = {
+                "RandomForestClassifier": "Random Forest",
+                "GradientBoostingClassifier": "Gradient Boosting",
+                "HistGradientBoostingClassifier": "HistGradientBoosting",
+                "LogisticRegression": "Logistic Regression",
+            }
+            if self.model_name in ("best_model", "") or cls_name in display_map:
+                self.model_name = display_map.get(cls_name, cls_name)
         else:
             logger.warning("Model artifact not found at %s. Predictor operating in dummy mode.", model_path)
             self.model = None

@@ -29,7 +29,14 @@ import {
   Loader2,
   Zap,
 } from 'lucide-react';
-import { getAnalysisReport, generateAutoFix, getLLMStatus, extractApiError } from '../api/client';
+import {
+  getAnalysisReport,
+  getAnalysisStatus,
+  generateAutoFix,
+  getLLMStatus,
+  extractApiError,
+  formatISTDate,
+} from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import LoadingSpinner from '../components/LoadingSpinner';
 import PatchCommitter from '../components/PatchCommitter';
@@ -38,6 +45,7 @@ export const AnalysisReportPage = () => {
   const { runId } = useParams();
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [polling, setPolling] = useState(false);
   const [error, setError] = useState('');
   const [activeTab, setActiveTab] = useState('recommendations');
@@ -56,20 +64,30 @@ export const AnalysisReportPage = () => {
   const [autofixStates, setAutofixStates] = useState({}); // { [findingId]: { loading, open, result, error } }
 
   const pollIntervalRef = useRef(null);
+  const isFetchingRef = useRef(false);
 
-  const fetchReport = async (isInitial = false) => {
+  const stopPolling = () => {
+    setPolling(false);
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+  };
+
+  const fetchReport = async (isInitial = false, isManualRefresh = false) => {
+    if (isFetchingRef.current && !isManualRefresh) return;
+    isFetchingRef.current = true;
     try {
       if (isInitial) setLoading(true);
+      if (isManualRefresh) setRefreshing(true);
+
       const data = await getAnalysisReport(runId);
       setReport(data);
+      setError('');
 
       const isFinished = ['completed', 'failed', 'success', 'partial', 'error'].includes(data.status);
       if (isFinished) {
-        setPolling(false);
-        if (pollIntervalRef.current) {
-          clearInterval(pollIntervalRef.current);
-          pollIntervalRef.current = null;
-        }
+        stopPolling();
       } else {
         setPolling(true);
       }
@@ -81,21 +99,32 @@ export const AnalysisReportPage = () => {
           'Could not load analysis report. Please verify the analysis ID.'
         )
       );
-      setPolling(false);
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-        pollIntervalRef.current = null;
-      }
+      stopPolling();
     } finally {
+      isFetchingRef.current = false;
       if (isInitial) setLoading(false);
+      if (isManualRefresh) setRefreshing(false);
     }
   };
 
   useEffect(() => {
     fetchReport(true);
 
-    pollIntervalRef.current = setInterval(() => {
-      fetchReport(false);
+    // Lightweight status poll while running; fetches full report only once finished
+    pollIntervalRef.current = setInterval(async () => {
+      if (isFetchingRef.current) return;
+      try {
+        const statusRes = await getAnalysisStatus(runId);
+        const isFinished = ['completed', 'failed', 'success', 'partial', 'error'].includes(statusRes.status);
+        if (isFinished) {
+          stopPolling();
+          await fetchReport(false);
+        } else {
+          setPolling(true);
+        }
+      } catch {
+        // Keep silent during background poll; initial load handles visible errors
+      }
     }, 2500);
 
     return () => {
@@ -104,6 +133,15 @@ export const AnalysisReportPage = () => {
       }
     };
   }, [runId]);
+
+  const handleManualRefresh = async () => {
+    await Promise.all([
+      fetchReport(false, true),
+      getLLMStatus()
+        .then((data) => setLlmStatus(data))
+        .catch(() => setLlmStatus({ available: false, provider: 'none' })),
+    ]);
+  };
 
   // Check LLM availability once on mount
   useEffect(() => {
@@ -178,7 +216,29 @@ export const AnalysisReportPage = () => {
   const lintFindings = staticData.linting?.findings || [];
   const typeFindings = staticData.type_checking?.findings || [];
   const securityFindings = staticData.security?.findings || [];
-  const astErrors = staticData.ast_analysis?.summary?.syntax_errors_details || [];
+  const astSummaryDetails = staticData.ast_analysis?.summary?.syntax_errors_details || [];
+  const astFileEntries = Object.entries(staticData.ast_analysis?.files || {})
+    .filter(([, fdata]) => fdata && (fdata.status === 'error' || fdata.syntax_error))
+    .map(([fpath, fdata]) => {
+      const se = fdata.syntax_error || {};
+      return {
+        file: fpath,
+        line: se.line || 1,
+        error: se.message || 'Syntax parsing error',
+        message: se.message || 'Syntax parsing error',
+        code_snippet: se.code_snippet || '',
+        target_line: se.target_line || '',
+      };
+    });
+
+  // Merge AST summary details with per-file AST syntax errors (deduped by file:line)
+  const astSeen = new Set();
+  const astErrors = [...astSummaryDetails, ...astFileEntries].filter((item) => {
+    const key = `${item.file || ''}:${item.line || 1}`;
+    if (astSeen.has(key)) return false;
+    astSeen.add(key);
+    return true;
+  });
   const metricsData = staticData.metrics || {};
   const gitChanges = staticData.git_changes;
 
@@ -281,7 +341,7 @@ export const AnalysisReportPage = () => {
               </span>
               <span>•</span>
               <span>
-                <strong>Started:</strong> {report.started_at ? new Date(report.started_at).toLocaleString() : '—'}
+                <strong>Started:</strong> {report.started_at ? formatISTDate(report.started_at) : '—'}
               </span>
               {report.duration_seconds !== null && report.duration_seconds !== undefined && (
                 <>
@@ -301,11 +361,13 @@ export const AnalysisReportPage = () => {
           </div>
 
           <button
-            onClick={() => fetchReport(false)}
-            className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors"
+            type="button"
+            onClick={handleManualRefresh}
+            disabled={refreshing}
+            className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 disabled:opacity-60 border border-slate-200 rounded-lg transition-colors cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Refresh</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
           </button>
         </div>
 
@@ -853,11 +915,11 @@ export const AnalysisReportPage = () => {
                   onChange={(e) => setToolFilter(e.target.value)}
                   className="text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none"
                 >
-                  <option value="all">All Tools</option>
-                  <option value="AST Syntax">AST Syntax</option>
-                  <option value="Bandit Security">Bandit Security</option>
-                  <option value="Mypy Types">Mypy Types</option>
-                  <option value="Ruff Linter">Ruff Linter</option>
+                  <option value="all">All Tools ({unifiedFindings.length})</option>
+                  <option value="AST Syntax">AST Syntax ({astErrors.length})</option>
+                  <option value="Bandit Security">Bandit Security ({securityFindings.length})</option>
+                  <option value="Mypy Types">Mypy Types ({typeFindings.length})</option>
+                  <option value="Ruff Linter">Ruff Linter ({lintFindings.length})</option>
                 </select>
 
                 {/* Severity filter */}
@@ -1236,7 +1298,9 @@ export const AnalysisReportPage = () => {
                       <div className="p-3 bg-white rounded-xl border border-slate-200">
                         <span className="text-slate-400 font-semibold block uppercase text-[10px]">Model Used</span>
                         <span className="font-bold text-slate-800 font-mono text-sm">
-                          {defectData.model_name || 'RandomForestClassifier'}
+                          {defectData.model_name && defectData.model_name !== 'best_model'
+                            ? defectData.model_name
+                            : 'Random Forest'}
                         </span>
                       </div>
                       <div className="p-3 bg-white rounded-xl border border-slate-200">

@@ -81,6 +81,8 @@ def _get_category_for_code(code: str) -> str:
     """Determine category name based on rule code prefix."""
     if not code:
         return "Unknown"
+    if code == "invalid-syntax" or "syntax" in code.lower():
+        return "Syntax"
     for prefix, cat in sorted(
         RULE_PREFIX_CATEGORIES.items(), key=lambda x: len(x[0]), reverse=True
     ):
@@ -91,7 +93,7 @@ def _get_category_for_code(code: str) -> str:
 
 def _get_severity_for_code(code: str) -> str:
     """Infer finding severity (error, warning, info) from rule code."""
-    if code.startswith(("E", "F", "S")):
+    if code == "invalid-syntax" or "syntax" in code.lower() or code.startswith(("E", "F", "S")):
         return "error"
     elif code.startswith(("W", "B", "C")):
         return "warning"

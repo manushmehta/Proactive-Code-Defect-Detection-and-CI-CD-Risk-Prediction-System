@@ -14,7 +14,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { getProjects, getAnalysisHistory } from '../api/client';
+import { getProjects, getAnalysisHistory, formatISTDate } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import LoadingSpinner from '../components/LoadingSpinner';
 
@@ -241,7 +241,7 @@ export const DashboardPage = () => {
                         </span>
                       </td>
                       <td className="px-6 py-4 text-xs text-slate-500">
-                        {run.started_at ? new Date(run.started_at).toLocaleString() : '—'}
+                        {run.started_at ? formatISTDate(run.started_at) : '—'}
                       </td>
                       <td className="px-6 py-4 text-xs text-slate-500">
                         {run.duration_seconds !== null && run.duration_seconds !== undefined
@@ -295,7 +295,7 @@ export const DashboardPage = () => {
                     </p>
                   )}
                   <p className="text-[11px] text-slate-400">
-                    Registered {proj.created_at ? new Date(proj.created_at).toLocaleDateString() : 'recently'}
+                    Registered {proj.created_at ? formatISTDate(proj.created_at, true) : 'recently'}
                   </p>
                 </div>
 

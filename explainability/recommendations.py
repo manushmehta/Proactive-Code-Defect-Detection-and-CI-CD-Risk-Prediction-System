@@ -107,41 +107,66 @@ class RecommendationEngine:
         """Generate recommendations from Part 1 static analysis findings."""
         recommendations = []
 
-        # 1. Syntax errors from AST analysis
+        # 1. Syntax errors from AST analysis and Ruff error-recovering parser
         ast_analysis = report.get("ast_analysis", {})
         ast_files = ast_analysis.get("files", {})
         syntax_errors = []
+        seen_syntax = set()
         if isinstance(ast_files, dict):
             for file_path, file_data in ast_files.items():
                 if isinstance(file_data, dict) and (file_data.get("status") == "error" or file_data.get("syntax_error")):
                     se = file_data.get("syntax_error") or {}
+                    line = se.get("line", 1)
+                    seen_syntax.add((str(file_path), int(line)))
                     syntax_errors.append({
                         "file": file_path,
-                        "line": se.get("line", 1),
+                        "line": line,
+                        "rule": "invalid-syntax",
                         "message": se.get("message", "Syntax error in file"),
                         "code_snippet": se.get("code_snippet", ""),
                         "target_line": se.get("target_line", ""),
                     })
 
+        linting = report.get("linting", {})
+        all_lint_findings = linting.get("findings", [])
+        for lf in all_lint_findings:
+            rule = str(lf.get("rule_id") or lf.get("code") or "")
+            if rule == "invalid-syntax" or "syntax" in rule.lower():
+                fpath = lf.get("file", lf.get("filename", ""))
+                line = lf.get("line", lf.get("location", {}).get("row", 0))
+                key = (str(fpath), int(line or 0))
+                if key not in seen_syntax:
+                    seen_syntax.add(key)
+                    syntax_errors.append({
+                        "file": fpath,
+                        "line": line,
+                        "rule": rule or "invalid-syntax",
+                        "message": lf.get("message", "Syntax error in file"),
+                        "code_snippet": lf.get("code_snippet", ""),
+                        "target_line": lf.get("target_line", ""),
+                    })
+
         # Check summary syntax_errors or syntax_analysis errors
-        syntax_count = report.get("summary", {}).get("syntax_errors", len(syntax_errors))
+        syntax_count = max(report.get("summary", {}).get("syntax_errors", 0), len(syntax_errors))
         if syntax_errors or syntax_count > 0:
             recommendations.append(Recommendation(
                 source=RecommendationSource.STATIC_ANALYSIS.value,
                 priority=RecommendationPriority.CRITICAL.value,
                 title="Fix Python Syntax Errors",
                 description=(
-                    f"Found {max(len(syntax_errors), syntax_count)} file(s) with syntax errors. "
+                    f"Found {syntax_count} syntax error(s). "
                     "These files cannot be parsed, compiled, or executed by the Python runtime."
                 ),
-                action="Review the reported file and line numbers, and correct syntax defects immediately.",
-                evidence=syntax_errors[:5],
+                action="Review all reported file and line numbers (also check the Static Analysis tab for every line), and correct syntax defects immediately.",
+                evidence=syntax_errors[:10],
                 category="syntax",
             ))
 
-        # 2. Linting findings
-        linting = report.get("linting", {})
-        findings = linting.get("findings", [])
+        # 2. Linting findings (excluding invalid-syntax already grouped above)
+        findings = [
+            f for f in all_lint_findings
+            if str(f.get("rule_id") or f.get("code") or "") != "invalid-syntax"
+        ]
         if findings:
             # Group critical/error findings
             error_findings = [

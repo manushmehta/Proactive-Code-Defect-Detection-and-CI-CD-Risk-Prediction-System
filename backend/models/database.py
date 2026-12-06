@@ -28,7 +28,7 @@ async def connect_db() -> AsyncIOMotorDatabase:
     """Connect to MongoDB and return the database instance."""
     global _client, _db
     if _client is None:
-        _client = AsyncIOMotorClient(settings.mongodb_url)
+        _client = AsyncIOMotorClient(settings.mongodb_url, tz_aware=True)
         _db = _client[settings.mongodb_db_name]
         await _create_indexes(_db)
         masked_url = re.sub(r"://([^:]+):([^@]+)@", r"://\1:***@", settings.mongodb_url)
