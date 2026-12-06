@@ -560,6 +560,7 @@ class AnalysisOrchestrator:
                 "warnings": warnings,
                 "ci_history_source": extract_meta.get("historical_ci_source", "default_zero"),
                 "ci_history_builds": int(extract_meta.get("historical_recorded_builds", 0) or 0),
+                "recent_failed_runs": extract_meta.get("recent_failed_runs", []),
                 "explanation": {
                     "top_features": top_features[:6],
                 },

@@ -897,6 +897,24 @@ export const AnalysisReportPage = () => {
                           <div className="space-y-2">
                             {evidenceItems.map((item) => {
                               if (!item.isStructured) {
+                                const parsedFeat = parseEvidenceEntry(item.raw);
+                                if (parsedFeat && parsedFeat.feature) {
+                                  return (
+                                    <span
+                                      key={item.index}
+                                      className="inline-flex items-center gap-1.5 mr-2 mb-1 px-2.5 py-1 bg-slate-50 rounded border border-slate-200 text-xs font-mono text-slate-700"
+                                    >
+                                      <span className="font-semibold">{parsedFeat.feature}</span>
+                                      <span className="text-slate-400">=</span>
+                                      <span>{parsedFeat.value ?? '—'}</span>
+                                      {parsedFeat.contribution !== undefined && (
+                                        <span className="text-[10px] text-rose-600 font-semibold">
+                                          (impact {Number(parsedFeat.contribution).toFixed(3)})
+                                        </span>
+                                      )}
+                                    </span>
+                                  );
+                                }
                                 return (
                                   <span
                                     key={item.index}
@@ -1714,6 +1732,126 @@ export const AnalysisReportPage = () => {
                     </div>
                   </div>
                 )}
+
+                {/* Recommended Actions to Fix Build Issues */}
+                {(() => {
+                  const featList = cicdData.explanation?.top_features || [];
+                  const hasPrevFail = featList.some(
+                    (f) =>
+                      ['prev_build_failed', 'consecutive_failures'].includes(f.feature_name) &&
+                      Number(f.feature_value) > 0
+                  );
+                  const hasRecentFails = featList.some(
+                    (f) => f.feature_name === 'recent_failure_count' && Number(f.feature_value) > 0
+                  );
+                  const staticIssueFeat = featList.find(
+                    (f) =>
+                      ['static_quality_issues', 'syntax_errors'].includes(f.feature_name) &&
+                      Number(f.feature_value) > 0
+                  );
+                  const failedRuns = cicdData.recent_failed_runs || [];
+                  const actionSteps = [];
+
+                  if (hasPrevFail) {
+                    actionSteps.push(
+                      'Inspect the failing GitHub Actions run logs below (e.g. broken PR branches, failed tests, or action_required checks) and fix or revert the breaking commit before pushing new changes.'
+                    );
+                  }
+                  if (hasRecentFails) {
+                    actionSteps.push(
+                      'Audit flaky tests, outdated CI dependency pins, and workflow permissions/timeouts across recent workflow runs.'
+                    );
+                  }
+                  if (staticIssueFeat) {
+                    actionSteps.push(
+                      `Resolve the ${staticIssueFeat.feature_value} flagged static quality/syntax issue(s) locally first using AI Auto-Fix in the Recommendations or Static Analysis tab.`
+                    );
+                  }
+
+                  if (!cicdData.recommendation && actionSteps.length === 0 && failedRuns.length === 0) {
+                    return null;
+                  }
+
+                  return (
+                    <div className="p-5 bg-indigo-50/60 border border-indigo-200/80 rounded-2xl space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <h3 className="text-sm font-bold text-indigo-950 flex items-center gap-2">
+                          <Lightbulb className="w-4 h-4 text-indigo-600" />
+                          <span>Recommended Actions to Fix Build Issues</span>
+                        </h3>
+                        {staticIssueFeat && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('static')}
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer self-start sm:self-auto"
+                          >
+                            Review Static Issues ({staticIssueFeat.feature_value})
+                          </button>
+                        )}
+                      </div>
+
+                      {cicdData.recommendation && (
+                        <p className="text-xs font-medium text-indigo-950 leading-relaxed">
+                          {cicdData.recommendation}
+                        </p>
+                      )}
+
+                      {actionSteps.length > 0 && (
+                        <ul className="space-y-1.5 text-xs text-indigo-900 list-disc pl-5">
+                          {actionSteps.map((step, i) => (
+                            <li key={i} className="leading-relaxed">
+                              {step}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+
+                      {failedRuns.length > 0 && (
+                        <div className="pt-2 border-t border-indigo-200/70 space-y-2">
+                          <div className="text-[11px] font-semibold text-indigo-800 uppercase tracking-wider">
+                            Recent Failing GitHub Actions Runs ({failedRuns.length})
+                          </div>
+                          <div className="space-y-1.5">
+                            {failedRuns.map((run, i) => (
+                              <div
+                                key={i}
+                                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2 bg-white rounded-lg border border-indigo-100 text-xs"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-semibold text-slate-800">{run.name || 'CI'}</span>
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase bg-rose-100 text-rose-700">
+                                      {run.conclusion || 'failure'}
+                                    </span>
+                                    {run.branch && (
+                                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 truncate max-w-xs">
+                                        {run.branch}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {run.title && run.title !== run.name && (
+                                    <p className="text-[11px] text-slate-500 truncate">{run.title}</p>
+                                  )}
+                                </div>
+                                {run.html_url && (
+                                  <a
+                                    href={run.html_url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 flex-shrink-0"
+                                  >
+                                    View Logs
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Note */}
                 <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl text-blue-900 text-xs">

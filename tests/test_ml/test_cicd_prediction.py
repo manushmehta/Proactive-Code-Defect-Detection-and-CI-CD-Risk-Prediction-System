@@ -244,8 +244,14 @@ class TestGitHubActionsHistoryFetcher:
         ok_resp = MagicMock(status_code=200, content=b"{}")
         ok_resp.json.return_value = {
             "workflow_runs": [
-                {"status": "completed", "conclusion": "failure"},
-                {"status": "completed", "conclusion": "success"},
+                {
+                    "name": "CI",
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "head_branch": "main",
+                    "html_url": "https://github.com/owner/repo/actions/runs/123",
+                },
+                {"name": "CI", "status": "completed", "conclusion": "success"},
             ]
         }
 
@@ -275,6 +281,8 @@ class TestGitHubActionsHistoryFetcher:
         assert features["consecutive_failures"] == 1
         assert ext_meta["historical_ci_available"] is True
         assert ext_meta["historical_ci_source"] == "github_actions"
+        assert len(ext_meta["recent_failed_runs"]) == 1
+        assert ext_meta["recent_failed_runs"][0]["html_url"].endswith("/runs/123")
         assert ext_meta["warning"] is None
 
         # Graceful fallback when GitHub returns 404 or network fails

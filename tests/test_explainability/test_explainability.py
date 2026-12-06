@@ -146,3 +146,27 @@ def test_shap_explainer_initialization():
     assert explainer.feature_names == ["loc", "complexity"]
     global_imp = explainer.global_feature_importance(data=None, top_n=2)
     assert isinstance(global_imp, list)
+
+
+def test_cicd_feature_specific_recommendations():
+    engine = RecommendationEngine()
+    cicd_expl = PredictionExplanation(
+        prediction_type="cicd_failure_risk",
+        risk_probability=0.76,
+        risk_category="high",
+        model_name="RandomForest",
+        top_features=[
+            FeatureContribution("static_quality_issues", 16, 0.27, "increases_risk", "Static issues"),
+            FeatureContribution("prev_build_failed", 1, 0.39, "increases_risk", "Previous failed"),
+            FeatureContribution("recent_failure_count", 5, 0.22, "increases_risk", "Recent failures"),
+            FeatureContribution("consecutive_failures", 10, 0.37, "increases_risk", "Consecutive failures"),
+        ],
+        explanation_method="feature_attribution",
+        explanation_status="available",
+    )
+    report = engine.generate_report(cicd_explanation=cicd_expl)
+    titles = {r.title for r in report.recommendations}
+    assert "High CI/CD Failure Risk Predicted" in titles
+    assert "Resolve static quality blockers before CI" in titles
+    assert "Reduce recent CI failure frequency" in titles
+    assert "Address recurring CI failures" in titles

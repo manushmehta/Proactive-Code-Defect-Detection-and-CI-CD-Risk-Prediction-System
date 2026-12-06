@@ -449,20 +449,43 @@ class RecommendationEngine:
         risk = (explanation.risk_category or "").lower()
 
         if risk in ("high", "critical"):
+            top_risk = [
+                f for f in (explanation.top_features or [])
+                if f.direction == "increases_risk"
+            ]
+            driver_names = {f.feature_name.lower() for f in top_risk}
+            steps: list[str] = []
+            if "prev_build_failed" in driver_names or "consecutive_failures" in driver_names:
+                steps.append(
+                    "Inspect recent failing CI workflow logs (especially recurring failures or action_required checks) and fix or revert the breaking commit."
+                )
+            if "recent_failure_count" in driver_names:
+                steps.append(
+                    "Audit flaky tests, pinned dependencies, and GitHub Actions workflow permissions/timeouts across recent runs."
+                )
+            if "static_quality_issues" in driver_names or "syntax_errors" in driver_names:
+                steps.append(
+                    "Fix the flagged syntax, security, and type errors locally (via the Static Analysis / Recommendations AI Fix tools) before pushing to CI."
+                )
+            if not steps:
+                steps.append(
+                    "Check for test changes, dependency updates, or configuration modifications, and run tests locally before pushing."
+                )
+
             recommendations.append(Recommendation(
                 source=RecommendationSource.CICD_PREDICTION.value,
-                priority=RecommendationPriority.HIGH.value,
+                priority=RecommendationPriority.CRITICAL.value if risk == "critical" else RecommendationPriority.HIGH.value,
                 title="High CI/CD Failure Risk Predicted",
                 description=(
                     f"The model estimates a {explanation.risk_probability:.1%} probability "
                     f"of build failure (category: {risk}). "
-                    "This prediction is based on historical patterns and code change metrics."
+                    + (
+                        f"Primary drivers: {', '.join(f.feature_name for f in top_risk[:4])}."
+                        if top_risk
+                        else "This prediction is based on historical patterns and code change metrics."
+                    )
                 ),
-                action=(
-                    "Review recent CI failures for recurring issues. "
-                    "Check for test changes, dependency updates, or "
-                    "configuration modifications. Run tests locally before pushing."
-                ),
+                action=" ".join(steps),
                 category="cicd_prediction",
             ))
         else:
@@ -480,9 +503,9 @@ class RecommendationEngine:
                 category="cicd_prediction",
             ))
 
-        # Feature-specific recommendations
+        # Feature-specific recommendations (cover top 5 drivers so streak/static blockers aren't skipped)
         if explanation.top_features:
-            for feat in explanation.top_features[:3]:
+            for feat in explanation.top_features[:5]:
                 if feat.direction == "increases_risk":
                     rec = self._feature_specific_recommendation(feat, "cicd")
                     if rec:
@@ -546,6 +569,21 @@ class RecommendationEngine:
                 "Improve build stability",
                 "A high recent failure rate suggests ongoing CI issues.",
                 "Audit the CI pipeline configuration and test suite reliability.",
+            ),
+            "recent_failure_count": (
+                "Reduce recent CI failure frequency",
+                "Multiple recent workflow runs failed in the active history window.",
+                "Inspect recent failed runs, isolate flaky tests or broken PR branches, and fix recurring environment/dependency failures.",
+            ),
+            "static_quality_issues": (
+                "Resolve static quality blockers before CI",
+                "High lint, type, or high-severity security counts are elevating CI/CD failure risk.",
+                "Run Ruff, Mypy, and Bandit locally (or apply AI Fixes in the Static Analysis tab) before triggering cloud CI runners.",
+            ),
+            "syntax_errors": (
+                "Fix syntax blockers before CI",
+                "Unparseable Python syntax guarantees an immediate CI failure.",
+                "Correct all reported syntax errors locally before pushing to GitHub.",
             ),
         }
 

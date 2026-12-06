@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -51,6 +51,7 @@ def build_history_metadata_from_runs(
 ) -> Optional[HistoricalCIMetadata]:
     """Compute HistoricalCIMetadata from newest-first GitHub Actions workflow runs."""
     outcomes: List[int] = []
+    failed_runs: List[Dict[str, Any]] = []
     for run in runs:
         if not isinstance(run, dict):
             continue
@@ -62,6 +63,15 @@ def build_history_metadata_from_runs(
             outcomes.append(0)
         elif conclusion in _GITHUB_FAILURE_CONCLUSIONS:
             outcomes.append(1)
+            if len(failed_runs) < 5:
+                failed_runs.append({
+                    "name": str(run.get("name") or "CI"),
+                    "conclusion": conclusion,
+                    "branch": str(run.get("head_branch") or ""),
+                    "title": str(run.get("display_title") or run.get("name") or ""),
+                    "html_url": str(run.get("html_url") or ""),
+                    "created_at": str(run.get("created_at") or ""),
+                })
 
     if not outcomes:
         return None
@@ -83,6 +93,7 @@ def build_history_metadata_from_runs(
         consecutive_failures=streak,
         total_recorded_builds=len(outcomes),
         warning_message=None,
+        failed_runs=failed_runs,
     )
 
 
@@ -173,6 +184,7 @@ class HistoricalCIMetadata:
     consecutive_failures: int
     total_recorded_builds: int
     warning_message: Optional[str] = None
+    failed_runs: List[Dict[str, Any]] = field(default_factory=list)
 
 
 class BuildHistoryTracker:
@@ -643,6 +655,7 @@ class CICDFeatureExtractor:
             "historical_ci_available": hist_meta.history_available,
             "historical_ci_source": hist_source,
             "historical_recorded_builds": hist_meta.total_recorded_builds,
+            "recent_failed_runs": list(getattr(hist_meta, "failed_runs", []) or []),
             "warning": hist_meta.warning_message,
             "feature_extraction_warnings": warnings,
             "git_metrics_available": bool(
