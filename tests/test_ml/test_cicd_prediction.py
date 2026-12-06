@@ -199,6 +199,7 @@ class TestGitHubActionsHistoryFetcher:
         assert parse_github_owner_repo("https://github.com/pallets/click") == ("pallets", "click")
         assert parse_github_owner_repo("https://github.com/pallets/click.git") == ("pallets", "click")
         assert parse_github_owner_repo("https://github.com/pallets/click/") == ("pallets", "click")
+        assert parse_github_owner_repo("https://github.com/scrapy/scrapy/tree/master") == ("scrapy", "scrapy")
         assert parse_github_owner_repo("git@github.com:pallets/click.git") == ("pallets", "click")
         assert parse_github_owner_repo("https://gitlab.com/org/repo") is None
         assert parse_github_owner_repo("") is None
@@ -279,6 +280,14 @@ class TestGitHubActionsHistoryFetcher:
         # Graceful fallback when GitHub returns 404 or network fails
         monkeypatch.setattr(httpx, "get", lambda *a, **kw: MagicMock(status_code=404))
         assert fetch_github_actions_history("https://github.com/owner/missing") is None
+
+        # Rate-limit 403 surfaces explicit warning with history_available=False
+        monkeypatch.setattr(httpx, "get", lambda *a, **kw: MagicMock(status_code=403))
+        rate_meta = fetch_github_actions_history("https://github.com/scrapy/scrapy", branch="main")
+        assert rate_meta is not None
+        assert rate_meta.history_available is False
+        assert rate_meta.prev_build_failed == 0
+        assert "rate limit" in (rate_meta.warning_message or "").lower()
 
         def raise_err(*a, **kw):
             raise httpx.ConnectTimeout("timeout")

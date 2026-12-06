@@ -1659,9 +1659,16 @@ export const AnalysisReportPage = () => {
                     <p className="text-slate-500 leading-relaxed pt-1">
                       Derived from historical build metrics, commit size, modified test suites, and dispersion of changes across modules.
                     </p>
-                    {cicdData.ci_history_source === 'github_actions' && (
+                    {cicdData.ci_history_source === 'github_actions' ? (
                       <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-medium">
                         Live GitHub Actions history ({cicdData.ci_history_builds || 0} completed workflow runs)
+                      </div>
+                    ) : (
+                      <div className="p-2.5 rounded-lg bg-amber-50/90 border border-amber-200 text-amber-900 text-[11px] leading-snug">
+                        {(cicdData.warnings || []).find((w) =>
+                          /historical ci|github actions|rate limit/i.test(String(w))
+                        ) ||
+                          'No live GitHub Actions history available for this run (using 0 defaults). If running on Render without GITHUB_TOKEN, GitHub API rate limits may apply.'}
                       </div>
                     )}
                   </div>

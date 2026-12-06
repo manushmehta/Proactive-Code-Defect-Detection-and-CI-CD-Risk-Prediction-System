@@ -30,13 +30,15 @@ def parse_github_owner_repo(git_url: Optional[str]) -> Optional[Tuple[str, str]]
         return None
     url = str(git_url).strip()
     match = re.match(
-        r"^(?:https?://github\.com/|ssh://git@github\.com/|git@github\.com:)([^/\s]+)/([^/\s#?]+?)(?:\.git)?/?$",
+        r"^(?:https?://github\.com/|ssh://git@github\.com/|git@github\.com:)([^/\s]+)/([^/\s#?]+?)(?:\.git)?(?:/(?:tree|blob|actions|releases|issues|pulls).*)?/?$",
         url,
         re.IGNORECASE,
     )
     if not match:
         return None
     owner, repo = match.group(1).strip(), match.group(2).strip()
+    if repo.lower().endswith(".git"):
+        repo = repo[:-4]
     if not owner or not repo:
         return None
     return owner, repo
@@ -89,13 +91,14 @@ def fetch_github_actions_history(
     branch: Optional[str] = None,
     github_token: Optional[str] = None,
     per_page: int = 10,
-    timeout: float = 5.0,
+    timeout: float = 10.0,
 ) -> Optional[HistoricalCIMetadata]:
     """
     Fetch recent completed GitHub Actions workflow outcomes for a public/accessible repo.
 
-    Returns None gracefully on non-GitHub URLs, missing workflows, rate limits, or timeouts
-    so the caller can fall back to local BuildHistoryTracker defaults.
+    Returns None gracefully on non-GitHub URLs, missing workflows, or timeouts;
+    returns an explicit history_available=False metadata on GitHub API rate limits (403/429)
+    so the UI can explain why neutral 0 defaults were used.
     """
     parsed = parse_github_owner_repo(git_url)
     if not parsed:
@@ -113,15 +116,35 @@ def fetch_github_actions_history(
 
     clean_branch = (branch or "").strip()
     param_attempts: List[Dict[str, Any]] = []
-    if clean_branch:
+    # Skip filtering by default branch names ('main'/'master') to avoid wasting API quota
+    # on repos whose default branch differs or whose CI runs primarily on PR branches.
+    if clean_branch and clean_branch.lower() not in {"main", "master"}:
         param_attempts.append({"status": "completed", "per_page": per_page, "branch": clean_branch})
     param_attempts.append({"status": "completed", "per_page": per_page})
 
     for params in param_attempts:
         try:
             response = httpx.get(api_url, params=params, headers=headers, timeout=timeout)
+            if response.status_code in (403, 429):
+                logger.warning(
+                    "GitHub Actions API rate limit hit for %s (HTTP %s). Configure GITHUB_TOKEN for live CI runs.",
+                    repo_slug,
+                    response.status_code,
+                )
+                return HistoricalCIMetadata(
+                    repo_name=repo_slug,
+                    history_available=False,
+                    prev_build_failed=0,
+                    recent_failure_count=0,
+                    consecutive_failures=0,
+                    total_recorded_builds=0,
+                    warning_message=(
+                        f"GitHub Actions API rate limit reached for '{repo_slug}' (HTTP {response.status_code}). "
+                        "Set GITHUB_TOKEN in backend environment variables to fetch live CI history; using 0 defaults."
+                    ),
+                )
             if response.status_code != 200:
-                logger.debug(
+                logger.warning(
                     "GitHub Actions history unavailable for %s (HTTP %s)",
                     repo_slug,
                     response.status_code,
@@ -134,7 +157,7 @@ def fetch_github_actions_history(
             if meta is not None:
                 return meta
         except Exception as exc:
-            logger.debug("Failed fetching GitHub Actions history for %s: %s", repo_slug, exc)
+            logger.warning("Failed fetching GitHub Actions history for %s: %s", repo_slug, exc)
             return None
 
     return None
@@ -573,12 +596,20 @@ class CICDFeatureExtractor:
             or "unknown_project"
         )
 
-        if historical_ci is not None:
+        if historical_ci is not None and historical_ci.history_available:
             hist_meta = historical_ci
             hist_source = "github_actions"
         else:
-            hist_meta = self.history_tracker.get_historical_metrics(rname)
-            hist_source = "local_tracker" if hist_meta.history_available else "default_zero"
+            local_meta = self.history_tracker.get_historical_metrics(rname)
+            if local_meta.history_available:
+                hist_meta = local_meta
+                hist_source = "local_tracker"
+            elif historical_ci is not None and historical_ci.warning_message:
+                hist_meta = historical_ci
+                hist_source = "default_zero"
+            else:
+                hist_meta = local_meta
+                hist_source = "default_zero"
 
         # ---------------------------------------------------------
         # 10. Build the exact feature dictionary expected by the model
