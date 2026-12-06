@@ -394,13 +394,6 @@ class AnalysisOrchestrator:
                     "direction": "increases_risk",
                     "contribution": round(prob * 0.45, 4),
                 })
-            elif (high_sec + type_issues) >= 3 or (lint_issues + type_issues + high_sec) >= 8:
-                prob = max(prob, min(0.68, 0.35 + 0.04 * high_sec + 0.02 * type_issues + 0.01 * lint_issues))
-                if prob >= 0.50:
-                    risk_cat = "high"
-                    is_defective = True
-                elif prob >= 0.25:
-                    risk_cat = "medium"
 
             result_dict = {
                 "probability": round(prob, 4),
@@ -519,11 +512,10 @@ class AnalysisOrchestrator:
                 for rf in raw.get("top_risk_factors", raw.get("risk_factors", []))
             ]
 
-            # Pre-CI Static Blocker Gate: syntax/compile/security errors break CI runners
+            # Pre-CI Compile Blocker Gate: Python syntax errors cannot compile/run on CI
             syntax_errors = int(static_summary.get("syntax_errors", 0) or 0)
             lint_issues = int(static_summary.get("lint_issues", 0) or 0)
             type_issues = int(static_summary.get("type_issues", 0) or 0)
-            high_sec = int((static_summary.get("security_issues") or {}).get("high", 0) or 0)
 
             if syntax_errors > 0:
                 fail_prob = max(fail_prob, min(0.96, 0.85 + 0.03 * syntax_errors + 0.01 * (lint_issues + type_issues)))
@@ -539,16 +531,6 @@ class AnalysisOrchestrator:
                     "feature_value": syntax_errors,
                     "direction": "increases_risk",
                     "contribution": round(fail_prob * 0.50, 4),
-                })
-            elif high_sec > 0 or type_issues >= 3 or (lint_issues + type_issues) >= 5:
-                fail_prob = max(fail_prob, min(0.75, 0.48 + 0.06 * high_sec + 0.03 * type_issues + 0.01 * lint_issues))
-                pred_failure = fail_prob >= 0.50
-                risk_cat = "high" if fail_prob >= 0.45 else "medium"
-                top_features.insert(0, {
-                    "feature_name": "static_quality_issues",
-                    "feature_value": lint_issues + type_issues + high_sec,
-                    "direction": "increases_risk",
-                    "contribution": round(fail_prob * 0.35, 4),
                 })
 
             result_dict = {
