@@ -116,6 +116,7 @@ def _build_prompt(req: AutoFixRequest) -> str:
 
     strict_code_instruction = (
         "Provide ONLY the corrected replacement for the EXACT flagged line(s) from the user's code above. "
+        "Do NOT repeat surrounding unchanged lines or wrap the fix in an outer `def`/`class` unless that header line itself needs changing. "
         "Preserve the exact variable names, identifiers, logic, and indentation from the user's code. "
         "Do NOT invent generic placeholder examples like `example_function()`."
         if (req.code_snippet.strip() or req.target_line.strip())

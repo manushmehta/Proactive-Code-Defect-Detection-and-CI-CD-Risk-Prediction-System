@@ -390,6 +390,7 @@ class GitHubPushRequest(PydanticBaseModel):
     line_number: int | None = None
     start_line: int | None = None
     end_line: int | None = None
+    target_line: str = ""
 
 
 class GitHubPushResponse(PydanticBaseModel):
@@ -433,6 +434,7 @@ async def push_fix_to_github(
         line_number=body.line_number,
         start_line=body.start_line,
         end_line=body.end_line,
+        target_line=body.target_line,
     )
 
     # Push is synchronous httpx I/O — run in thread pool to avoid blocking
@@ -462,6 +464,7 @@ class BatchPatchItemBody(PydanticBaseModel):
     line_number: int | None = None
     start_line: int | None = None
     end_line: int | None = None
+    target_line: str = ""
     rule_id: str = ""
 
 
@@ -505,6 +508,7 @@ async def push_batch_fixes_to_github(
                 start_line=p.start_line,
                 end_line=p.end_line,
                 rule_id=p.rule_id,
+                target_line=p.target_line,
             )
             for p in body.patches
         ],

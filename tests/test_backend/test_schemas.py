@@ -227,3 +227,65 @@ def test_apply_multiple_patches_to_file_bottom_to_top():
     assert "    print('a', x)\n" in result
     assert "    print('b', x)\n" in result
     assert "dup" not in result
+
+
+def test_apply_patch_prevents_nested_def_and_duplicate_lines_and_handles_shifts():
+    from backend.services.github_push import apply_patch_to_file
+
+    orig = (
+        "def divide(a: int, b: int) -> float:\n"
+        "    try:\n"
+        "        return a / b\n"
+        "    except ZeroDivisionError:\n"
+        "        return 0.0\n"
+        "\n"
+        "def add_numbers(a: int, b: int) -> int:\n"
+        "    result = a + b\n"
+        "    return result\n"
+    )
+
+    # Case 1: LLM wrapped the fix in `def divide(...)` even though only line 3 was flagged
+    full_fn_fix = (
+        "def divide(a: int, b: int) -> float:\n"
+        "    if b == 0:\n"
+        "        raise ValueError('Cannot divide by zero')\n"
+        "    return a / b"
+    )
+    patched_fn = apply_patch_to_file(orig, full_fn_fix, line_number=3, target_line="        return a / b")
+    assert patched_fn.count("def divide") == 1
+    assert "def add_numbers" in patched_fn
+    assert "except ZeroDivisionError:" not in patched_fn
+
+    # Case 2: LLM included preceding line `result = a + b` when only `return result` (line 9) was flagged
+    overlap_fix = "result = a + b\nreturn int(result)"
+    patched_overlap = apply_patch_to_file(orig, overlap_fix, line_number=9, target_line="    return result")
+    assert patched_overlap.count("result = a + b") == 1
+    assert "    return int(result)\n" in patched_overlap
+
+    # Case 3: Prior commit inserted 3 lines at top, shifting `return result` from line 9 to line 12
+    shifted_orig = "# c1\n# c2\n# c3\n" + orig
+    patched_shifted = apply_patch_to_file(
+        shifted_orig,
+        "return int(result)",
+        line_number=9,
+        target_line="    return result",
+    )
+    assert patched_shifted.count("return int(result)") == 1
+    assert "except ZeroDivisionError:\n        return 0.0\n" in patched_shifted
+
+
+def test_prepare_fix_branch_reuses_open_pr_without_reset():
+    from unittest.mock import MagicMock
+    from backend.services import github_push
+
+    fake_client = MagicMock()
+    list_resp = MagicMock(status_code=200)
+    list_resp.json.return_value = [{"html_url": "https://github.com/o/r/pull/12", "number": 12}]
+    fake_client.get.return_value = list_resp
+
+    existing = github_push._prepare_fix_branch(
+        fake_client, "o/r", "ai-fix/remediation", "main", "deadbeef", "tok"
+    )
+    assert existing == ("https://github.com/o/r/pull/12", 12)
+    fake_client.post.assert_not_called()
+    fake_client.patch.assert_not_called()

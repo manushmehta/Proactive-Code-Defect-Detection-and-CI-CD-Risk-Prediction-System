@@ -47,6 +47,7 @@ class PushFixRequest:
     line_number: int | None = None  # Affected line number to patch, if snippet
     start_line: int | None = None   # Start of 1-based line range (inclusive)
     end_line: int | None = None     # End of 1-based line range (inclusive)
+    target_line: str = ""           # Expected original line content for shift-safe anchoring
 
 
 @dataclass
@@ -58,6 +59,7 @@ class BatchPatchItem:
     start_line: int | None = None
     end_line: int | None = None
     rule_id: str = ""
+    target_line: str = ""
 
 
 @dataclass
@@ -182,13 +184,15 @@ def apply_patch_to_file(
     line_number: int | None = None,
     start_line: int | None = None,
     end_line: int | None = None,
+    target_line: str = "",
 ) -> str:
     """
     Intelligently patches original file content with an AI fix snippet.
 
-    Supports single-line replacement (`line_number`) as well as multi-line
-    block replacement (`start_line` through `end_line`, 1-based inclusive),
-    preserving indentation and all surrounding lines.
+    Supports single-line replacement (`line_number`), multi-line block
+    replacement (`start_line`..`end_line`), `target_line` shift-relocation across
+    sequential commits, and overlap expansion when an LLM returns an entire
+    enclosing `def`/`class` or surrounding context lines (preventing duplicates).
     """
     if not original_content:
         return snippet
@@ -234,7 +238,23 @@ def apply_patch_to_file(
     elif end_idx is not None:
         start_idx = end_idx
 
-    # If line bounds are missing or out of bounds, search for matching context
+    # Anchor/relocate by expected target_line when prior commits shifted line numbers
+    expected_anchor = (target_line or "").strip()
+    if expected_anchor:
+        if start_idx is not None and orig_lines[start_idx].strip() != expected_anchor:
+            matches = [i for i, l in enumerate(orig_lines) if l.strip() == expected_anchor]
+            if matches:
+                closest = min(matches, key=lambda i: abs(i - start_idx))
+                delta = closest - start_idx
+                start_idx = closest
+                end_idx = max(start_idx, min(len(orig_lines) - 1, (end_idx or closest) + delta))
+        elif start_idx is None:
+            for i, l in enumerate(orig_lines):
+                if l.strip() == expected_anchor:
+                    start_idx = end_idx = i
+                    break
+
+    # If line bounds are still missing, search for matching snippet context
     if start_idx is None:
         meaningful_lines = [l.strip() for l in snippet_lines if l.strip() and not l.strip().startswith("#")]
         if meaningful_lines:
@@ -249,12 +269,62 @@ def apply_patch_to_file(
         logger.warning("Could not determine line to patch in %d-line file; appending patch safely", len(orig_lines))
         return original_content.rstrip() + "\n\n# AI Fix:\n" + snippet + "\n"
 
-    target_line = orig_lines[start_idx]
-    line_ending = "\r\n" if target_line.endswith("\r\n") else "\n"
+    # Guard 1: If LLM returned an enclosing `def`/`async def`/`class` block for an inner line,
+    # expand [start_idx..end_idx] to replace the full original block instead of nesting duplicates.
+    non_empty_snippet = [l for l in snippet_lines if l.strip()]
+    if non_empty_snippet:
+        def_match = re.match(
+            r"^\s*(?:async\s+)?(?:def|class)\s+([a-zA-Z_][a-zA-Z0-9_]*)\b",
+            non_empty_snippet[0],
+        )
+        if def_match and len(non_empty_snippet) >= 2:
+            block_name = def_match.group(1)
+            hdr_pat = re.compile(rf"^\s*(?:async\s+)?(?:def|class)\s+{re.escape(block_name)}\b")
+            for b_start in range(start_idx, -1, -1):
+                if hdr_pat.match(orig_lines[b_start]):
+                    b_indent = len(orig_lines[b_start]) - len(orig_lines[b_start].lstrip(" \t"))
+                    inside_block = all(
+                        not orig_lines[k].strip()
+                        or (len(orig_lines[k]) - len(orig_lines[k].lstrip(" \t"))) > b_indent
+                        for k in range(b_start + 1, start_idx + 1)
+                    )
+                    if inside_block:
+                        b_end = b_start
+                        for k in range(b_start + 1, len(orig_lines)):
+                            stripped = orig_lines[k].strip()
+                            if not stripped:
+                                continue
+                            k_indent = len(orig_lines[k]) - len(orig_lines[k].lstrip(" \t"))
+                            if k_indent <= b_indent:
+                                break
+                            b_end = k
+                        start_idx = b_start
+                        end_idx = max(end_idx, b_end)
+                    break
+
+    # Guard 2: If snippet repeats immediate surrounding lines (e.g. `try:` above or `return` below),
+    # expand [start_idx..end_idx] to cover those overlapping lines so they aren't duplicated.
+    if non_empty_snippet and len(non_empty_snippet) >= 2:
+        first_s = non_empty_snippet[0].strip()
+        if orig_lines[start_idx].strip() != first_s:
+            for k in range(1, min(5, start_idx + 1)):
+                if orig_lines[start_idx - k].strip() == first_s and len(non_empty_snippet) >= k + 1:
+                    start_idx -= k
+                    break
+
+        last_s = non_empty_snippet[-1].strip()
+        if orig_lines[end_idx].strip() != last_s:
+            for m in range(1, min(5, len(orig_lines) - end_idx)):
+                if orig_lines[end_idx + m].strip() == last_s and len(non_empty_snippet) >= m + 1:
+                    end_idx += m
+                    break
+
+    orig_target_line = orig_lines[start_idx]
+    line_ending = "\r\n" if orig_target_line.endswith("\r\n") else "\n"
 
     # Preserve base indentation of the starting target line
-    indent_len = len(target_line) - len(target_line.lstrip(" \t"))
-    indent = target_line[:indent_len]
+    indent_len = len(orig_target_line) - len(orig_target_line.lstrip(" \t"))
+    indent = orig_target_line[:indent_len]
 
     non_empty_lines = [l for l in snippet_lines if l.strip()]
     first_non_empty = non_empty_lines[0] if non_empty_lines else ""
@@ -375,6 +445,50 @@ def _commit_file(client: httpx.Client, repo: str, file_path: str,
     return resp.json()["commit"]["sha"]
 
 
+def _find_open_pr(
+    client: httpx.Client,
+    repo: str,
+    head_branch: str,
+    base_branch: str,
+    token: str,
+) -> tuple[str, int] | None:
+    """Return (html_url, number) if an open PR already exists from head_branch into base_branch."""
+    owner = repo.split("/")[0]
+    list_url = f"{GITHUB_API}/repos/{repo}/pulls"
+    resp = client.get(
+        list_url,
+        headers=_headers(token),
+        params={"state": "open", "head": f"{owner}:{head_branch}", "base": base_branch},
+        timeout=TIMEOUT,
+    )
+    if resp.status_code == 200:
+        prs = resp.json()
+        if prs:
+            return prs[0]["html_url"], prs[0]["number"]
+    return None
+
+
+def _prepare_fix_branch(
+    client: httpx.Client,
+    repo: str,
+    fix_branch: str,
+    base_branch: str,
+    base_sha: str,
+    token: str,
+) -> tuple[str, int] | None:
+    """
+    Reuse an existing open-PR branch without resetting prior commits;
+    otherwise create or reset fix_branch from base_sha.
+    """
+    existing_pr = _find_open_pr(client, repo, fix_branch, base_branch, token)
+    if existing_pr is not None:
+        logger.info("Reusing open PR #%s on branch '%s' without resetting prior commits", existing_pr[1], fix_branch)
+        return existing_pr
+
+    _create_branch(client, repo, fix_branch, base_sha, token)
+    return None
+
+
 def _open_pull_request(client: httpx.Client, repo: str, title: str,
                        body: str, head_branch: str, base_branch: str,
                        token: str) -> tuple[str, int]:
@@ -382,6 +496,10 @@ def _open_pull_request(client: httpx.Client, repo: str, title: str,
     Opens a Pull Request. Returns (pr_html_url, pr_number).
     If a PR for this branch already exists, returns its URL.
     """
+    existing = _find_open_pr(client, repo, head_branch, base_branch, token)
+    if existing is not None:
+        return existing
+
     url = f"{GITHUB_API}/repos/{repo}/pulls"
     payload = {
         "title": title,
@@ -393,19 +511,9 @@ def _open_pull_request(client: httpx.Client, repo: str, title: str,
 
     # 422 often means "PR already exists for this branch"
     if resp.status_code == 422:
-        # Try to find the existing open PR for this branch
-        list_url = f"{GITHUB_API}/repos/{repo}/pulls"
-        list_resp = client.get(
-            list_url,
-            headers=_headers(token),
-            params={"state": "open", "head": f"{repo.split('/')[0]}:{head_branch}"},
-            timeout=TIMEOUT,
-        )
-        list_resp.raise_for_status()
-        prs = list_resp.json()
-        if prs:
-            return prs[0]["html_url"], prs[0]["number"]
-        # Still can't find it — re-raise original error
+        existing = _find_open_pr(client, repo, head_branch, base_branch, token)
+        if existing is not None:
+            return existing
         resp.raise_for_status()
 
     resp.raise_for_status()
@@ -442,29 +550,34 @@ def push_fix_and_create_pr(req: PushFixRequest) -> PushFixResult:
             base_sha = _get_branch_sha(client, req.repo, req.base_branch, req.github_token)
             logger.info("Base branch '%s' tip SHA: %s", req.base_branch, base_sha[:8])
 
-            # 2. Get the ORIGINAL file content from the base branch (main) - ground truth!
+            # 2. Reuse open PR branch if active (preserving earlier commits), else start from base_sha
+            existing_pr = _prepare_fix_branch(
+                client, req.repo, fix_branch, req.base_branch, base_sha, req.github_token
+            )
+
+            # 3. Get the current file SHA and content on fix_branch and base_branch
+            file_sha, fix_content = _get_file_info(
+                client, req.repo, clean_path, fix_branch, req.github_token
+            )
             _, base_content = _get_file_info(
                 client, req.repo, clean_path, req.base_branch, req.github_token
             )
 
-            # 3. Create or reset the fix branch from base_sha
-            _create_branch(client, req.repo, fix_branch, base_sha, req.github_token)
-
-            # 4. Get the current file SHA on the fix branch (needed by GitHub commit API)
-            file_sha, fix_content = _get_file_info(
-                client, req.repo, clean_path, fix_branch, req.github_token
+            # When updating an active PR branch, patch fix_content so earlier commits aren't lost
+            reference_content = (
+                fix_content
+                if (existing_pr is not None and fix_content is not None)
+                else (base_content if base_content is not None else fix_content)
             )
 
-            # Use base_content (from main) as the reference to patch, falling back to fix_content
-            reference_content = base_content if base_content is not None else fix_content
-
-            # 5. Patch the file: replace target line or multi-line range, preserving all other lines
+            # 4. Patch the file with shift-safe target_line anchoring and overlap guards
             content_to_commit = apply_patch_to_file(
                 reference_content,
                 req.fixed_code,
                 line_number=req.line_number,
                 start_line=req.start_line,
                 end_line=req.end_line,
+                target_line=req.target_line,
             )
 
             # 6. Commit the patched code to the fix branch
@@ -542,6 +655,7 @@ def apply_multiple_patches_to_file(
             line_number=p.line_number,
             start_line=p.start_line,
             end_line=p.end_line,
+            target_line=p.target_line,
         )
 
     return content or ""
@@ -588,7 +702,9 @@ def push_batch_fixes_and_create_pr(req: PushBatchFixRequest) -> PushFixResult:
         last_commit_sha = ""
         with httpx.Client() as client:
             base_sha = _get_branch_sha(client, req.repo, req.base_branch, req.github_token)
-            _create_branch(client, req.repo, fix_branch, base_sha, req.github_token)
+            existing_pr = _prepare_fix_branch(
+                client, req.repo, fix_branch, req.base_branch, base_sha, req.github_token
+            )
 
             for clean_path, file_patches in grouped.items():
                 _, base_content = _get_file_info(
@@ -597,7 +713,11 @@ def push_batch_fixes_and_create_pr(req: PushBatchFixRequest) -> PushFixResult:
                 file_sha, fix_content = _get_file_info(
                     client, req.repo, clean_path, fix_branch, req.github_token
                 )
-                reference_content = base_content if base_content is not None else fix_content
+                reference_content = (
+                    fix_content
+                    if (existing_pr is not None and fix_content is not None)
+                    else (base_content if base_content is not None else fix_content)
+                )
                 content_to_commit = apply_multiple_patches_to_file(reference_content, file_patches)
 
                 last_commit_sha = _commit_file(

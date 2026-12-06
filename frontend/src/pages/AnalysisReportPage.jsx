@@ -112,7 +112,16 @@ const SuggestedFixView = ({ fixedCode, finding }) => {
   );
 };
 
-const AutoFixResultPanel = ({ finding, fixState, llmStatus, repoUrl, fallbackRuleTitle = '', onClose }) => {
+const AutoFixResultPanel = ({
+  finding,
+  fixState,
+  llmStatus,
+  repoUrl,
+  fallbackRuleTitle = '',
+  activePr = null,
+  onPrCreated = null,
+  onClose,
+}) => {
   if (!fixState?.open) return null;
 
   return (
@@ -208,6 +217,8 @@ const AutoFixResultPanel = ({ finding, fixState, llmStatus, repoUrl, fallbackRul
             lineNumber={finding.line}
             targetLine={finding.target_line || ''}
             codeSnippet={finding.code_snippet || ''}
+            activePr={activePr}
+            onPrCreated={onPrCreated}
           />
         )}
       </div>
@@ -239,6 +250,7 @@ export const AnalysisReportPage = () => {
   // LLM Auto-Fix state
   const [llmStatus, setLlmStatus] = useState(null); // { available, provider } | null
   const [autofixStates, setAutofixStates] = useState({}); // { [findingId]: { loading, open, result, error } }
+  const [activePr, setActivePr] = useState(null); // { pr_url, pr_number, branch_created }
 
   const pollIntervalRef = useRef(null);
   const isFetchingRef = useRef(false);
@@ -288,6 +300,7 @@ export const AnalysisReportPage = () => {
     setReport(null);
     setError('');
     setAutofixStates({});
+    setActivePr(null);
     setFindingsLimit(100);
     setMetricsLimit(100);
     setSlowLoading(false);
@@ -751,6 +764,28 @@ export const AnalysisReportPage = () => {
             </div>
           </div>
 
+          {activePr?.pr_url && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+              <div>
+                <span className="font-bold">Open PR #{activePr.pr_number}</span> on branch{' '}
+                <code className="font-mono bg-emerald-100 px-1.5 py-0.5 rounded font-semibold">
+                  {activePr.branch_created}
+                </code>
+                . Any additional commits reuse this PR (no duplicate PR created). Merge on GitHub before re-scanning{' '}
+                <code className="font-mono">{report.branch || 'main'}</code>.
+              </div>
+              <a
+                href={activePr.pr_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:text-emerald-900 flex-shrink-0"
+              >
+                View PR #{activePr.pr_number}
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          )}
+
           {filteredRecommendations.length === 0 ? (
             <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-3">
               <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
@@ -1000,6 +1035,8 @@ export const AnalysisReportPage = () => {
                                     llmStatus={llmStatus}
                                     repoUrl={report.git_url || ''}
                                     fallbackRuleTitle={rec.title || ''}
+                                    activePr={activePr}
+                                    onPrCreated={setActivePr}
                                     onClose={() => closeAutoFix(evFinding.id)}
                                   />
                                 </div>
@@ -1034,6 +1071,8 @@ export const AnalysisReportPage = () => {
                                   patches={readyRecPatches}
                                   repoUrl={report.git_url || ''}
                                   defaultBaseBranch={report.branch || 'main'}
+                                  activePr={activePr}
+                                  onPrCreated={setActivePr}
                                 />
                               </div>
                             );
@@ -1398,6 +1437,8 @@ export const AnalysisReportPage = () => {
                                           lineNumber={finding.line || null}
                                           targetLine={finding.target_line || ''}
                                           codeSnippet={finding.code_snippet || ''}
+                                          activePr={activePr}
+                                          onPrCreated={setActivePr}
                                         />
                                       )}
                                     </div>
@@ -1456,6 +1497,8 @@ export const AnalysisReportPage = () => {
                     patches={readyStaticPatches}
                     repoUrl={report.git_url || ''}
                     defaultBaseBranch={report.branch || 'main'}
+                    activePr={activePr}
+                    onPrCreated={setActivePr}
                   />
                 </div>
               );

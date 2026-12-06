@@ -55,14 +55,10 @@ export function cleanRepoFilePath(filePath) {
 }
 
 /**
- * Generates a clean git branch name from a file path.
+ * Generates a consistent default fix branch name so multiple fixes go into 1 PR.
  */
-function defaultBranchName(filePath) {
-  const clean = cleanRepoFilePath(filePath)
-    .replace(/[^a-zA-Z0-9]/g, '-')
-    .replace(/-+/g, '-')
-    .slice(0, 30);
-  return `ai-fix/${clean || 'patch'}`;
+function defaultBranchName() {
+  return 'ai-fix/remediation';
 }
 
 /**
@@ -139,8 +135,55 @@ function buildPatchDiffPreview({ codeSnippet, targetLine, lineNumber, startLine,
 
   const parsedStart = Number(startLine) > 0 ? Number(startLine) : anchorLine;
   const rawEnd = Number(endLine) > 0 ? Number(endLine) : parsedStart;
-  const rangeStart = Math.min(parsedStart, rawEnd);
-  const rangeEnd = Math.max(parsedStart, rawEnd);
+  let rangeStart = Math.min(parsedStart, rawEnd);
+  let rangeEnd = Math.max(parsedStart, rawEnd);
+
+  // Mirror backend overlap guards inside the available snippet window
+  const rawFixLines = (fixedCode || '').split(/\r?\n/);
+  const nonEmptyFix = rawFixLines.filter((l) => l.trim().length > 0);
+  if (nonEmptyFix.length >= 2 && snippetMap.size > 0) {
+    const defHdr = nonEmptyFix[0].match(/^\s*(?:async\s+)?(?:def|class)\s+([a-zA-Z_][a-zA-Z0-9_]*)\b/);
+    if (defHdr) {
+      const hdrName = defHdr[1];
+      const hdrRegex = new RegExp(`^\\s*(?:async\\s+)?(?:def|class)\\s+${hdrName}\\b`);
+      for (let ln = rangeStart; ln >= snippetStartLine; ln -= 1) {
+        const lineText = snippetMap.get(ln) || '';
+        if (hdrRegex.test(lineText)) {
+          const hdrIndent = (lineText.match(/^[ \t]*/) || [''])[0].length;
+          let bEnd = ln;
+          for (let k = ln + 1; k < snippetStartLine + snippetLines.length; k += 1) {
+            const kText = snippetMap.get(k) || '';
+            if (!kText.trim()) continue;
+            const kIndent = (kText.match(/^[ \t]*/) || [''])[0].length;
+            if (kIndent <= hdrIndent) break;
+            bEnd = k;
+          }
+          rangeStart = ln;
+          rangeEnd = Math.max(rangeEnd, bEnd);
+          break;
+        }
+      }
+    } else {
+      const firstS = nonEmptyFix[0].trim();
+      if ((snippetMap.get(rangeStart) || '').trim() !== firstS) {
+        for (let k = 1; k <= 4; k += 1) {
+          if (snippetMap.has(rangeStart - k) && snippetMap.get(rangeStart - k).trim() === firstS) {
+            rangeStart -= k;
+            break;
+          }
+        }
+      }
+      const lastS = nonEmptyFix[nonEmptyFix.length - 1].trim();
+      if ((snippetMap.get(rangeEnd) || '').trim() !== lastS) {
+        for (let m = 1; m <= 4; m += 1) {
+          if (snippetMap.has(rangeEnd + m) && snippetMap.get(rangeEnd + m).trim() === lastS) {
+            rangeEnd += m;
+            break;
+          }
+        }
+      }
+    }
+  }
 
   const contextBefore = [];
   for (let ln = rangeStart - 2; ln < rangeStart; ln += 1) {
@@ -291,6 +334,8 @@ export const PatchCommitter = ({
   lineNumber = null,
   targetLine = '',
   codeSnippet = '',
+  activePr = null,
+  onPrCreated = null,
 }) => {
   const cleanPath = cleanRepoFilePath(filePath);
   const [showForm, setShowForm] = useState(false);
@@ -298,7 +343,7 @@ export const PatchCommitter = ({
   const [rememberToken, setRememberToken] = useState(true);
   const [repo, setRepo] = useState(() => extractOwnerRepo(repoUrl));
   const [baseBranch, setBaseBranch] = useState(defaultBaseBranch);
-  const [fixBranch, setFixBranch] = useState(() => defaultBranchName(cleanPath));
+  const [fixBranch, setFixBranch] = useState(() => activePr?.branch_created || defaultBranchName());
   const [prTitle, setPrTitle] = useState(
     () => `[AI Fix] Resolve ${ruleId || 'defect'} in ${cleanPath}`
   );
@@ -319,6 +364,12 @@ export const PatchCommitter = ({
       setRepo(extractOwnerRepo(repoUrl));
     }
   }, [repoUrl, repo]);
+
+  useEffect(() => {
+    if (activePr?.branch_created) {
+      setFixBranch(activePr.branch_created);
+    }
+  }, [activePr]);
 
   useEffect(() => {
     if (Number(lineNumber) > 0 && !startLine && !endLine) {
@@ -372,14 +423,18 @@ export const PatchCommitter = ({
         file_path: cleanPath,
         fixed_code: fixedCode,
         base_branch: baseBranch.trim() || 'main',
-        fix_branch: fixBranch.trim() || defaultBranchName(cleanPath),
+        fix_branch: fixBranch.trim() || activePr?.branch_created || defaultBranchName(),
         pr_title: prTitle.trim(),
         line_number: parsedStart || lineNumber,
         start_line: parsedStart,
         end_line: parsedEnd,
+        target_line: targetLine || '',
       });
 
       setResult(response);
+      if (response?.success && onPrCreated) {
+        onPrCreated(response);
+      }
     } catch (err) {
       setError(extractApiError(err, 'Failed to push fix to GitHub'));
     } finally {
@@ -669,13 +724,15 @@ export const BatchPatchCommitter = ({
   patches = [],
   repoUrl = '',
   defaultBaseBranch = 'main',
+  activePr = null,
+  onPrCreated = null,
 }) => {
   const [showForm, setShowForm] = useState(false);
   const [token, setToken] = useState(() => localStorage.getItem('github_pat') || '');
   const [rememberToken, setRememberToken] = useState(true);
   const [repo, setRepo] = useState(() => extractOwnerRepo(repoUrl));
   const [baseBranch, setBaseBranch] = useState(defaultBaseBranch);
-  const [fixBranch, setFixBranch] = useState('ai-fix/batch-remediation');
+  const [fixBranch, setFixBranch] = useState(() => activePr?.branch_created || defaultBranchName());
   const [prTitle, setPrTitle] = useState(
     () => `[AI Fix] Batch remediation (${patches.length} fixes)`
   );
@@ -689,6 +746,12 @@ export const BatchPatchCommitter = ({
       setRepo(extractOwnerRepo(repoUrl));
     }
   }, [repoUrl, repo]);
+
+  useEffect(() => {
+    if (activePr?.branch_created) {
+      setFixBranch(activePr.branch_created);
+    }
+  }, [activePr]);
 
   useEffect(() => {
     setPrTitle(`[AI Fix] Batch remediation (${patches.length} fixes)`);
@@ -734,12 +797,16 @@ export const BatchPatchCommitter = ({
           start_line: p.start_line || p.line_number || null,
           end_line: p.end_line || p.start_line || p.line_number || null,
           rule_id: p.rule_id || '',
+          target_line: p.target_line || '',
         })),
         base_branch: baseBranch.trim() || 'main',
-        fix_branch: fixBranch.trim() || 'ai-fix/batch-remediation',
+        fix_branch: fixBranch.trim() || activePr?.branch_created || defaultBranchName(),
         pr_title: prTitle.trim(),
       });
       setResult(response);
+      if (response?.success && onPrCreated) {
+        onPrCreated(response);
+      }
     } catch (err) {
       setError(extractApiError(err, 'Failed to push batch fixes to GitHub'));
     } finally {
