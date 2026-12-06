@@ -348,6 +348,8 @@ class GitHubPushRequest(PydanticBaseModel):
     pr_title: str = ""
     pr_body: str = ""
     line_number: int | None = None
+    start_line: int | None = None
+    end_line: int | None = None
 
 
 class GitHubPushResponse(PydanticBaseModel):
@@ -389,6 +391,8 @@ async def push_fix_to_github(
         pr_title=body.pr_title,
         pr_body=body.pr_body,
         line_number=body.line_number,
+        start_line=body.start_line,
+        end_line=body.end_line,
     )
 
     # Push is synchronous httpx I/O — run in thread pool to avoid blocking

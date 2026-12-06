@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   GitPullRequest,
   GitBranch,
@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronUp,
   Sparkles,
+  FileDiff,
 } from 'lucide-react';
 import { pushFixToGitHub, extractApiError } from '../api/client';
 
@@ -64,6 +65,116 @@ function defaultBranchName(filePath) {
   return `ai-fix/${clean || 'patch'}`;
 }
 
+/**
+ * Aligns fixedCode indentation with the starting target line, mirroring backend apply_patch_to_file.
+ */
+function alignSnippetIndentation(snippet, referenceLine = '') {
+  const snippetLines = (snippet || '').split(/\r?\n/);
+  const indentMatch = (referenceLine || '').match(/^[ \t]*/);
+  const indent = indentMatch ? indentMatch[0] : '';
+  const indentLen = indent.length;
+
+  const nonEmpty = snippetLines.filter((l) => l.trim().length > 0);
+  const firstNonEmpty = nonEmpty[0] || '';
+  const firstIndent = (firstNonEmpty.match(/^[ \t]*/) || [''])[0].length;
+  const restIndents = nonEmpty.slice(1).map((l) => (l.match(/^[ \t]*/) || [''])[0].length);
+
+  const onlyFirstStripped =
+    indentLen > 0 &&
+    firstIndent === 0 &&
+    restIndents.length > 0 &&
+    (Math.min(...restIndents) > indentLen ||
+      (Math.min(...restIndents) === indentLen && !firstNonEmpty.trimEnd().endsWith(':')));
+
+  return snippetLines.map((line) => {
+    if (!line.trim()) return '';
+    const lineIndent = (line.match(/^[ \t]*/) || [''])[0].length;
+    if (indentLen > 0 && firstIndent === 0) {
+      if (onlyFirstStripped) {
+        return lineIndent === 0 ? indent + line : line;
+      }
+      return indent + line;
+    }
+    return line;
+  });
+}
+
+/**
+ * Computes a before/after unified diff view for the selected [startLine..endLine] range.
+ */
+function buildPatchDiffPreview({ codeSnippet, targetLine, lineNumber, startLine, endLine, fixedCode }) {
+  const snippetLines = codeSnippet ? codeSnippet.split(/\r?\n/) : [];
+  const anchorLine = Number(lineNumber) > 0 ? Number(lineNumber) : 1;
+
+  // Recover 1-based starting line of codeSnippet (backend extractor uses window=6)
+  let snippetStartLine = Math.max(1, anchorLine - 6);
+  if (snippetLines.length > 0 && targetLine) {
+    const expectedIdx = anchorLine - snippetStartLine;
+    if (snippetLines[expectedIdx] !== targetLine) {
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      snippetLines.forEach((l, idx) => {
+        if (l === targetLine || l.trim() === targetLine.trim()) {
+          const dist = Math.abs(idx - expectedIdx);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = idx;
+          }
+        }
+      });
+      if (bestIdx !== -1) {
+        snippetStartLine = Math.max(1, anchorLine - bestIdx);
+      }
+    }
+  }
+
+  const snippetMap = new Map();
+  snippetLines.forEach((text, idx) => {
+    snippetMap.set(snippetStartLine + idx, text);
+  });
+
+  const parsedStart = Number(startLine) > 0 ? Number(startLine) : anchorLine;
+  const rawEnd = Number(endLine) > 0 ? Number(endLine) : parsedStart;
+  const rangeStart = Math.min(parsedStart, rawEnd);
+  const rangeEnd = Math.max(parsedStart, rawEnd);
+
+  const contextBefore = [];
+  for (let ln = rangeStart - 2; ln < rangeStart; ln += 1) {
+    if (ln >= 1 && snippetMap.has(ln)) {
+      contextBefore.push({ lineNum: ln, text: snippetMap.get(ln) });
+    }
+  }
+
+  const removedLines = [];
+  for (let ln = rangeStart; ln <= rangeEnd; ln += 1) {
+    if (snippetMap.has(ln)) {
+      removedLines.push({ lineNum: ln, text: snippetMap.get(ln) });
+    } else if (ln === anchorLine && targetLine) {
+      removedLines.push({ lineNum: ln, text: targetLine });
+    }
+  }
+
+  const contextAfter = [];
+  for (let ln = rangeEnd + 1; ln <= rangeEnd + 2; ln += 1) {
+    if (snippetMap.has(ln)) {
+      contextAfter.push({ lineNum: ln, text: snippetMap.get(ln) });
+    }
+  }
+
+  const refLine = removedLines[0]?.text || targetLine || '';
+  const addedLines = alignSnippetIndentation(fixedCode, refLine);
+
+  return {
+    rangeStart,
+    rangeEnd,
+    contextBefore,
+    removedLines,
+    addedLines,
+    contextAfter,
+    hasOriginalContext: removedLines.length > 0,
+  };
+}
+
 export const PatchCommitter = ({
   filePath = '',
   fixedCode = '',
@@ -71,6 +182,8 @@ export const PatchCommitter = ({
   repoUrl = '',
   defaultBaseBranch = 'main',
   lineNumber = null,
+  targetLine = '',
+  codeSnippet = '',
 }) => {
   const cleanPath = cleanRepoFilePath(filePath);
   const [showForm, setShowForm] = useState(false);
@@ -81,6 +194,12 @@ export const PatchCommitter = ({
   const [fixBranch, setFixBranch] = useState(() => defaultBranchName(cleanPath));
   const [prTitle, setPrTitle] = useState(
     () => `[AI Fix] Resolve ${ruleId || 'defect'} in ${cleanPath}`
+  );
+  const [startLine, setStartLine] = useState(() =>
+    Number(lineNumber) > 0 ? String(Number(lineNumber)) : ''
+  );
+  const [endLine, setEndLine] = useState(() =>
+    Number(lineNumber) > 0 ? String(Number(lineNumber)) : ''
   );
 
   const [loading, setLoading] = useState(false);
@@ -94,6 +213,27 @@ export const PatchCommitter = ({
     }
   }, [repoUrl, repo]);
 
+  useEffect(() => {
+    if (Number(lineNumber) > 0 && !startLine && !endLine) {
+      const lnStr = String(Number(lineNumber));
+      setStartLine(lnStr);
+      setEndLine(lnStr);
+    }
+  }, [lineNumber, startLine, endLine]);
+
+  const diffPreview = useMemo(
+    () =>
+      buildPatchDiffPreview({
+        codeSnippet,
+        targetLine,
+        lineNumber,
+        startLine,
+        endLine,
+        fixedCode,
+      }),
+    [codeSnippet, targetLine, lineNumber, startLine, endLine, fixedCode]
+  );
+
   const handleSubmit = async (e) => {
     e?.preventDefault();
     if (!token.trim()) {
@@ -106,6 +246,18 @@ export const PatchCommitter = ({
     }
     if (!fixedCode.trim()) {
       setError('No fix code available to commit.');
+      return;
+    }
+
+    const parsedStart = startLine.trim() ? parseInt(startLine, 10) : null;
+    const parsedEnd = endLine.trim() ? parseInt(endLine, 10) : parsedStart;
+
+    if (parsedStart !== null && (Number.isNaN(parsedStart) || parsedStart < 1)) {
+      setError('Start line must be 1 or greater.');
+      return;
+    }
+    if (parsedEnd !== null && (Number.isNaN(parsedEnd) || parsedEnd < 1)) {
+      setError('End line must be 1 or greater.');
       return;
     }
 
@@ -128,7 +280,9 @@ export const PatchCommitter = ({
         base_branch: baseBranch.trim() || 'main',
         fix_branch: fixBranch.trim() || defaultBranchName(cleanPath),
         pr_title: prTitle.trim(),
-        line_number: lineNumber,
+        line_number: parsedStart || lineNumber,
+        start_line: parsedStart,
+        end_line: parsedEnd,
       });
 
       setResult(response);
@@ -308,6 +462,119 @@ export const PatchCommitter = ({
                   />
                   <GitPullRequest className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
                 </div>
+              </div>
+            </div>
+
+            {/* Target Line Range (Multi-Line Patching) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Start Line (1-based)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={startLine}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setStartLine(val);
+                    if (val && (!endLine || Number(endLine) < Number(val))) {
+                      setEndLine(val);
+                    }
+                  }}
+                  placeholder={lineNumber ? String(lineNumber) : 'Auto'}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 font-mono text-[11px] focus:outline-hidden focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  End Line (inclusive)
+                </label>
+                <input
+                  type="number"
+                  min={Number(startLine) > 0 ? Number(startLine) : 1}
+                  value={endLine}
+                  onChange={(e) => setEndLine(e.target.value)}
+                  placeholder={startLine || (lineNumber ? String(lineNumber) : 'Auto')}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 font-mono text-[11px] focus:outline-hidden focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                />
+              </div>
+            </div>
+
+            {/* Before / After Diff Preview */}
+            <div className="rounded-xl border border-slate-800 overflow-hidden bg-slate-950">
+              <div className="flex items-center justify-between px-3 py-2 bg-slate-900 border-b border-slate-800 text-[11px]">
+                <div className="flex items-center gap-2 text-slate-200 font-semibold">
+                  <FileDiff className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Before / After Diff Preview</span>
+                  <span className="font-mono text-[10px] text-slate-400 bg-slate-800 px-1.5 py-0.5 rounded">
+                    {diffPreview.rangeEnd > diffPreview.rangeStart
+                      ? `Lines ${diffPreview.rangeStart}–${diffPreview.rangeEnd}`
+                      : `Line ${diffPreview.rangeStart}`}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 font-mono text-[10px]">
+                  <span className="px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800/60">
+                    -{diffPreview.removedLines.length}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800/60">
+                    +{diffPreview.addedLines.length}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-2 font-mono text-[11px] leading-relaxed overflow-x-auto max-h-64 overflow-y-auto space-y-0.5">
+                {!diffPreview.hasOriginalContext && (
+                  <div className="px-2 py-1 text-[10px] text-slate-400 italic">
+                    Original line context unavailable for this finding; previewing lines to insert:
+                  </div>
+                )}
+
+                {diffPreview.contextBefore.map((ctx) => (
+                  <div key={`before-${ctx.lineNum}`} className="flex items-start px-2 py-0.5 text-slate-400">
+                    <span className="w-9 flex-shrink-0 text-right pr-2 select-none text-slate-600">
+                      {ctx.lineNum}
+                    </span>
+                    <span className="w-4 flex-shrink-0 select-none"> </span>
+                    <span className="whitespace-pre">{ctx.text}</span>
+                  </div>
+                ))}
+
+                {diffPreview.removedLines.map((rem) => (
+                  <div
+                    key={`rem-${rem.lineNum}`}
+                    className="flex items-start px-2 py-0.5 bg-rose-950/60 text-rose-200 border-l-2 border-rose-500"
+                  >
+                    <span className="w-9 flex-shrink-0 text-right pr-2 select-none text-rose-400/80">
+                      {rem.lineNum}
+                    </span>
+                    <span className="w-4 flex-shrink-0 select-none text-rose-400 font-bold">-</span>
+                    <span className="whitespace-pre">{rem.text}</span>
+                  </div>
+                ))}
+
+                {diffPreview.addedLines.map((addLine, idx) => (
+                  <div
+                    key={`add-${idx}`}
+                    className="flex items-start px-2 py-0.5 bg-emerald-950/60 text-emerald-200 border-l-2 border-emerald-500"
+                  >
+                    <span className="w-9 flex-shrink-0 text-right pr-2 select-none text-emerald-500/70">
+                      +
+                    </span>
+                    <span className="w-4 flex-shrink-0 select-none text-emerald-400 font-bold">+</span>
+                    <span className="whitespace-pre">{addLine}</span>
+                  </div>
+                ))}
+
+                {diffPreview.contextAfter.map((ctx) => (
+                  <div key={`after-${ctx.lineNum}`} className="flex items-start px-2 py-0.5 text-slate-400">
+                    <span className="w-9 flex-shrink-0 text-right pr-2 select-none text-slate-600">
+                      {ctx.lineNum}
+                    </span>
+                    <span className="w-4 flex-shrink-0 select-none"> </span>
+                    <span className="whitespace-pre">{ctx.text}</span>
+                  </div>
+                ))}
               </div>
             </div>
 

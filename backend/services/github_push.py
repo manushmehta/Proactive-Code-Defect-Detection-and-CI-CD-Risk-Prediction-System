@@ -45,6 +45,8 @@ class PushFixRequest:
     pr_title: str = ""         # Auto-generated if empty
     pr_body: str = ""          # Auto-generated if empty
     line_number: int | None = None  # Affected line number to patch, if snippet
+    start_line: int | None = None   # Start of 1-based line range (inclusive)
+    end_line: int | None = None     # End of 1-based line range (inclusive)
 
 
 @dataclass
@@ -119,13 +121,25 @@ def _auto_pr_title(file_path: str) -> str:
     return f"[AI Fix] Automated patch for `{clean}`"
 
 
-def _auto_pr_body(file_path: str, branch: str) -> str:
+def _auto_pr_body(
+    file_path: str,
+    branch: str,
+    start_line: int | None = None,
+    end_line: int | None = None,
+) -> str:
     clean = clean_repo_file_path(file_path)
+    if start_line is not None and end_line is not None and end_line > start_line:
+        line_info = f"**Patched lines:** `{start_line}–{end_line}`\n"
+    elif start_line is not None:
+        line_info = f"**Patched line:** `{start_line}`\n"
+    else:
+        line_info = ""
     return (
         f"## 🤖 AI-Generated Fix\n\n"
         f"This Pull Request was automatically created by the **Proactive Code Defect "
         f"Detection & CI/CD Risk Prediction System**.\n\n"
         f"**Modified file:** `{clean}`\n"
+        f"{line_info}"
         f"**Source branch:** `{branch}`\n\n"
         f"### What was fixed?\n"
         f"The AI engine (Google Gemini) identified a static analysis violation or "
@@ -139,11 +153,19 @@ def _auto_pr_body(file_path: str, branch: str) -> str:
     )
 
 
-def apply_patch_to_file(original_content: str | None, snippet: str, line_number: int | None = None) -> str:
+def apply_patch_to_file(
+    original_content: str | None,
+    snippet: str,
+    line_number: int | None = None,
+    start_line: int | None = None,
+    end_line: int | None = None,
+) -> str:
     """
     Intelligently patches original file content with an AI fix snippet.
-    If line_number is given, replaces only that line/statement while preserving
-    all other lines of the file.
+
+    Supports single-line replacement (`line_number`) as well as multi-line
+    block replacement (`start_line` through `end_line`, 1-based inclusive),
+    preserving indentation and all surrounding lines.
     """
     if not original_content:
         return snippet
@@ -152,56 +174,98 @@ def apply_patch_to_file(original_content: str | None, snippet: str, line_number:
     if not orig_lines:
         return snippet
 
-    # If snippet already looks like the complete file (e.g. >= 80% line count of original)
     snippet_lines = snippet.splitlines()
-    if len(orig_lines) > 5 and len(snippet_lines) >= len(orig_lines) * 0.8:
+    has_explicit_range = start_line is not None or end_line is not None
+
+    # If snippet already looks like the complete file and no explicit sub-range was chosen
+    if (
+        not has_explicit_range
+        and len(orig_lines) > 5
+        and len(snippet_lines) >= len(orig_lines) * 0.8
+    ):
         return snippet
 
-    target_idx = None
-    if line_number is not None:
+    def _valid_idx(val: Any) -> int | None:
+        if val is None:
+            return None
         try:
-            val = int(line_number)
-            if 1 <= val <= len(orig_lines):
-                target_idx = val - 1
+            num = int(val)
+            if 1 <= num <= len(orig_lines):
+                return num - 1
         except (ValueError, TypeError):
             pass
+        return None
 
-    # If line_number is missing or out of bounds, search for matching context
-    if target_idx is None:
+    start_idx = _valid_idx(start_line)
+    end_idx = _valid_idx(end_line)
+    single_idx = _valid_idx(line_number)
+
+    if start_idx is not None:
+        if end_idx is None:
+            end_idx = start_idx
+        elif end_idx < start_idx:
+            start_idx, end_idx = end_idx, start_idx
+    elif single_idx is not None:
+        start_idx = single_idx
+        end_idx = single_idx if (end_idx is None or end_idx < single_idx) else end_idx
+    elif end_idx is not None:
+        start_idx = end_idx
+
+    # If line bounds are missing or out of bounds, search for matching context
+    if start_idx is None:
         meaningful_lines = [l.strip() for l in snippet_lines if l.strip() and not l.strip().startswith("#")]
         if meaningful_lines:
             target_text = meaningful_lines[-1]
             for idx, line in enumerate(orig_lines):
                 if target_text in line or line.strip() in target_text:
-                    target_idx = idx
+                    start_idx = end_idx = idx
                     break
 
     # If still not found, safely append without overwriting the original file
-    if target_idx is None:
+    if start_idx is None or end_idx is None:
         logger.warning("Could not determine line to patch in %d-line file; appending patch safely", len(orig_lines))
         return original_content.rstrip() + "\n\n# AI Fix:\n" + snippet + "\n"
 
-    target_line = orig_lines[target_idx]
+    target_line = orig_lines[start_idx]
+    line_ending = "\r\n" if target_line.endswith("\r\n") else "\n"
 
-    # Preserve indentation of the target line
-    indent_len = len(target_line) - len(target_line.lstrip())
+    # Preserve base indentation of the starting target line
+    indent_len = len(target_line) - len(target_line.lstrip(" \t"))
     indent = target_line[:indent_len]
 
-    formatted_snippet = []
-    for line in snippet.splitlines():
-        if line.strip():
-            # If the snippet line has no indentation but target line does, inherit indentation
-            line_indent_len = len(line) - len(line.lstrip())
-            if line_indent_len == 0 and indent_len > 0:
-                formatted_snippet.append(indent + line)
-            else:
-                formatted_snippet.append(line)
-        else:
-            formatted_snippet.append("")
+    non_empty_lines = [l for l in snippet_lines if l.strip()]
+    first_non_empty = non_empty_lines[0] if non_empty_lines else ""
+    first_indent = len(first_non_empty) - len(first_non_empty.lstrip(" \t"))
+    rest_indents = [len(l) - len(l.lstrip(" \t")) for l in non_empty_lines[1:]]
 
-    replacement = "\n".join(formatted_snippet) + "\n"
-    prefix = orig_lines[:target_idx]
-    suffix = orig_lines[target_idx + 1:]
+    # Detect whether snippet had only line 0 stripped (e.g. `.strip()`) vs relative-indented from col 0
+    only_first_stripped = (
+        indent_len > 0
+        and first_indent == 0
+        and bool(rest_indents)
+        and (
+            min(rest_indents) > indent_len
+            or (min(rest_indents) == indent_len and not first_non_empty.rstrip().endswith(":"))
+        )
+    )
+
+    formatted_snippet: list[str] = []
+    for line in snippet_lines:
+        if not line.strip():
+            formatted_snippet.append("")
+            continue
+        line_indent_len = len(line) - len(line.lstrip(" \t"))
+        if indent_len > 0 and first_indent == 0:
+            if only_first_stripped:
+                formatted_snippet.append((indent + line) if line_indent_len == 0 else line)
+            else:
+                formatted_snippet.append(indent + line)
+        else:
+            formatted_snippet.append(line)
+
+    replacement = line_ending.join(formatted_snippet) + line_ending
+    prefix = orig_lines[:start_idx]
+    suffix = orig_lines[end_idx + 1:]
 
     return "".join(prefix) + replacement + "".join(suffix)
 
@@ -333,10 +397,12 @@ def push_fix_and_create_pr(req: PushFixRequest) -> PushFixResult:
     clean_path = clean_repo_file_path(req.file_path)
 
     # Resolve auto-generated fields
+    effective_start = req.start_line if req.start_line is not None else req.line_number
+    effective_end = req.end_line if req.end_line is not None else effective_start
     fix_branch = req.fix_branch or _auto_branch_name(clean_path)
     commit_message = req.commit_message or _auto_commit_message(clean_path)
     pr_title = req.pr_title or _auto_pr_title(clean_path)
-    pr_body = req.pr_body or _auto_pr_body(clean_path, fix_branch)
+    pr_body = req.pr_body or _auto_pr_body(clean_path, fix_branch, effective_start, effective_end)
 
     logger.info("Starting GitHub push: repo=%s raw_file=%s clean_file=%s branch=%s",
                 req.repo, req.file_path, clean_path, fix_branch)
@@ -363,8 +429,14 @@ def push_fix_and_create_pr(req: PushFixRequest) -> PushFixResult:
             # Use base_content (from main) as the reference to patch, falling back to fix_content
             reference_content = base_content if base_content is not None else fix_content
 
-            # 5. Patch the file: replace only the target line, preserving all other lines
-            content_to_commit = apply_patch_to_file(reference_content, req.fixed_code, req.line_number)
+            # 5. Patch the file: replace target line or multi-line range, preserving all other lines
+            content_to_commit = apply_patch_to_file(
+                reference_content,
+                req.fixed_code,
+                line_number=req.line_number,
+                start_line=req.start_line,
+                end_line=req.end_line,
+            )
 
             # 6. Commit the patched code to the fix branch
             commit_sha = _commit_file(

@@ -791,6 +791,8 @@ export const AnalysisReportPage = () => {
                               ruleId={recFinding.rule || rec.title || ''}
                               repoUrl={report.git_url || ''}
                               lineNumber={recFinding.line}
+                              targetLine={recFinding.target_line || ''}
+                              codeSnippet={recFinding.code_snippet || ''}
                             />
                           )}
                         </div>
@@ -1159,6 +1161,8 @@ export const AnalysisReportPage = () => {
                                           ruleId={finding.rule || ''}
                                           repoUrl={report.git_url || ''}
                                           lineNumber={finding.line || null}
+                                          targetLine={finding.target_line || ''}
+                                          codeSnippet={finding.code_snippet || ''}
                                         />
                                       )}
                                     </div>
@@ -1446,6 +1450,11 @@ export const AnalysisReportPage = () => {
                     <p className="text-slate-500 leading-relaxed pt-1">
                       Derived from historical build metrics, commit size, modified test suites, and dispersion of changes across modules.
                     </p>
+                    {cicdData.ci_history_source === 'github_actions' && (
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-medium">
+                        Live GitHub Actions history ({cicdData.ci_history_builds || 0} completed workflow runs)
+                      </div>
+                    )}
                   </div>
                 </div>
 
