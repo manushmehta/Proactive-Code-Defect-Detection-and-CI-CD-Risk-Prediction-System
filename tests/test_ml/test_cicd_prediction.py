@@ -188,3 +188,100 @@ class TestCICDEvaluation:
                         if isinstance(val, (int, float)):
                             assert 0 <= val <= 1, \
                                 f"{metric} = {val} is outside [0, 1]"
+
+
+class TestGitHubActionsHistoryFetcher:
+    """Tests for parsing GitHub repos and fetching Actions CI run history."""
+
+    def test_parse_github_owner_repo_variants(self):
+        from ml.cicd_prediction.feature_extraction import parse_github_owner_repo
+
+        assert parse_github_owner_repo("https://github.com/pallets/click") == ("pallets", "click")
+        assert parse_github_owner_repo("https://github.com/pallets/click.git") == ("pallets", "click")
+        assert parse_github_owner_repo("https://github.com/pallets/click/") == ("pallets", "click")
+        assert parse_github_owner_repo("git@github.com:pallets/click.git") == ("pallets", "click")
+        assert parse_github_owner_repo("https://gitlab.com/org/repo") is None
+        assert parse_github_owner_repo("") is None
+        assert parse_github_owner_repo(None) is None
+
+    def test_build_history_metadata_from_runs(self):
+        from ml.cicd_prediction.feature_extraction import build_history_metadata_from_runs
+
+        runs = [
+            {"status": "in_progress", "conclusion": None},
+            {"status": "completed", "conclusion": "cancelled"},
+            {"status": "completed", "conclusion": "failure"},
+            {"status": "completed", "conclusion": "timed_out"},
+            {"status": "completed", "conclusion": "success"},
+            {"status": "completed", "conclusion": "failure"},
+            {"status": "completed", "conclusion": "success"},
+            {"status": "completed", "conclusion": "failure"},
+        ]
+        meta = build_history_metadata_from_runs("owner/repo", runs)
+        assert meta is not None
+        assert meta.history_available is True
+        assert meta.prev_build_failed == 1
+        assert meta.consecutive_failures == 2
+        assert meta.recent_failure_count == 3  # within latest 5 valid runs: fail, timed_out, success, fail, success
+        assert meta.total_recorded_builds == 6
+        assert meta.warning_message is None
+
+        assert build_history_metadata_from_runs("owner/repo", [{"status": "completed", "conclusion": "cancelled"}]) is None
+
+    def test_fetch_github_actions_history_mocked_and_fallback(self, monkeypatch):
+        from unittest.mock import MagicMock
+        import httpx
+        from ml.cicd_prediction.feature_extraction import (
+            CICDFeatureExtractor,
+            fetch_github_actions_history,
+        )
+
+        # Branch-specific returns empty, second call without branch returns runs
+        empty_resp = MagicMock(status_code=200, content=b"{}")
+        empty_resp.json.return_value = {"workflow_runs": []}
+
+        ok_resp = MagicMock(status_code=200, content=b"{}")
+        ok_resp.json.return_value = {
+            "workflow_runs": [
+                {"status": "completed", "conclusion": "failure"},
+                {"status": "completed", "conclusion": "success"},
+            ]
+        }
+
+        calls = []
+
+        def fake_get(url, params=None, headers=None, timeout=5.0):
+            calls.append(params)
+            if params and "branch" in params:
+                return empty_resp
+            return ok_resp
+
+        monkeypatch.setattr(httpx, "get", fake_get)
+
+        meta = fetch_github_actions_history("https://github.com/owner/repo", branch="feat/test")
+        assert meta is not None
+        assert meta.prev_build_failed == 1
+        assert meta.consecutive_failures == 1
+        assert meta.recent_failure_count == 1
+        assert len(calls) == 2
+
+        extractor = CICDFeatureExtractor()
+        features, ext_meta = extractor.extract_from_git_analyzer_output(
+            {"project_name": "owner/repo"},
+            historical_ci=meta,
+        )
+        assert features["prev_build_failed"] == 1
+        assert features["consecutive_failures"] == 1
+        assert ext_meta["historical_ci_available"] is True
+        assert ext_meta["historical_ci_source"] == "github_actions"
+        assert ext_meta["warning"] is None
+
+        # Graceful fallback when GitHub returns 404 or network fails
+        monkeypatch.setattr(httpx, "get", lambda *a, **kw: MagicMock(status_code=404))
+        assert fetch_github_actions_history("https://github.com/owner/missing") is None
+
+        def raise_err(*a, **kw):
+            raise httpx.ConnectTimeout("timeout")
+
+        monkeypatch.setattr(httpx, "get", raise_err)
+        assert fetch_github_actions_history("https://github.com/owner/timeout") is None

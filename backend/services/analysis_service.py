@@ -437,7 +437,10 @@ class AnalysisOrchestrator:
         module_name = "cicd_prediction"
         try:
             from ml.cicd_prediction.inference import CICDFailurePredictor
-            from ml.cicd_prediction.feature_extraction import CICDFeatureExtractor
+            from ml.cicd_prediction.feature_extraction import (
+                CICDFeatureExtractor,
+                fetch_github_actions_history,
+            )
 
             # Extract features using git analysis output
             static_report = run.get("static_analysis") or {}
@@ -456,10 +459,23 @@ class AnalysisOrchestrator:
                 metrics_summary["total_files"] = static_summary["python_files_count"]
             metrics_payload["summary"] = metrics_summary
 
+            live_hist_meta = None
+            if run.get("source_type") == "git_url" and run.get("git_url"):
+                try:
+                    live_hist_meta = await asyncio.to_thread(
+                        fetch_github_actions_history,
+                        git_url=run.get("git_url"),
+                        branch=run.get("branch"),
+                        github_token=settings.github_token,
+                    )
+                except Exception as gh_exc:
+                    logger.debug("Live GitHub Actions history skipped: %s", gh_exc)
+
             features_tuple = extractor.extract_from_git_analyzer_output(
                 git_analyzer_output=git_changes,
                 repo_name=run.get("project_name"),
                 metrics=metrics_payload,
+                historical_ci=live_hist_meta,
             )
             # Returns (features_dict, metadata_dict) - use features_dict
             features = features_tuple[0] if features_tuple else {}
@@ -542,6 +558,8 @@ class AnalysisOrchestrator:
                 "predicted_failure": pred_failure,
                 "recommendation": recommendation,
                 "warnings": warnings,
+                "ci_history_source": extract_meta.get("historical_ci_source", "default_zero"),
+                "ci_history_builds": int(extract_meta.get("historical_recorded_builds", 0) or 0),
                 "explanation": {
                     "top_features": top_features[:6],
                 },

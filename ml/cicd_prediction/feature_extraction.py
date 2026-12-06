@@ -11,11 +11,133 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+import httpx
+
 logger = logging.getLogger(__name__)
+
+_GITHUB_FAILURE_CONCLUSIONS = {"failure", "timed_out", "startup_failure", "action_required"}
+_GITHUB_SUCCESS_CONCLUSIONS = {"success"}
+
+
+def parse_github_owner_repo(git_url: Optional[str]) -> Optional[Tuple[str, str]]:
+    """Extract (owner, repo) from an HTTPS or SSH GitHub repository URL."""
+    if not git_url:
+        return None
+    url = str(git_url).strip()
+    match = re.match(
+        r"^(?:https?://github\.com/|ssh://git@github\.com/|git@github\.com:)([^/\s]+)/([^/\s#?]+?)(?:\.git)?/?$",
+        url,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    owner, repo = match.group(1).strip(), match.group(2).strip()
+    if not owner or not repo:
+        return None
+    return owner, repo
+
+
+def build_history_metadata_from_runs(
+    repo_name: str,
+    runs: List[Dict[str, Any]],
+    window_size: int = 5,
+) -> Optional[HistoricalCIMetadata]:
+    """Compute HistoricalCIMetadata from newest-first GitHub Actions workflow runs."""
+    outcomes: List[int] = []
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        status = str(run.get("status") or "").lower()
+        if status and status != "completed":
+            continue
+        conclusion = str(run.get("conclusion") or "").lower()
+        if conclusion in _GITHUB_SUCCESS_CONCLUSIONS:
+            outcomes.append(0)
+        elif conclusion in _GITHUB_FAILURE_CONCLUSIONS:
+            outcomes.append(1)
+
+    if not outcomes:
+        return None
+
+    prev_failed = outcomes[0]
+    recent_fails = sum(outcomes[:window_size])
+    streak = 0
+    for val in outcomes:
+        if val == 1:
+            streak += 1
+        else:
+            break
+
+    return HistoricalCIMetadata(
+        repo_name=repo_name,
+        history_available=True,
+        prev_build_failed=prev_failed,
+        recent_failure_count=recent_fails,
+        consecutive_failures=streak,
+        total_recorded_builds=len(outcomes),
+        warning_message=None,
+    )
+
+
+def fetch_github_actions_history(
+    git_url: Optional[str],
+    branch: Optional[str] = None,
+    github_token: Optional[str] = None,
+    per_page: int = 10,
+    timeout: float = 5.0,
+) -> Optional[HistoricalCIMetadata]:
+    """
+    Fetch recent completed GitHub Actions workflow outcomes for a public/accessible repo.
+
+    Returns None gracefully on non-GitHub URLs, missing workflows, rate limits, or timeouts
+    so the caller can fall back to local BuildHistoryTracker defaults.
+    """
+    parsed = parse_github_owner_repo(git_url)
+    if not parsed:
+        return None
+
+    owner, repo = parsed
+    repo_slug = f"{owner}/{repo}"
+    api_url = f"https://api.github.com/repos/{owner}/{repo}/actions/runs"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "DefectGuardAI",
+    }
+    if github_token and github_token.strip():
+        headers["Authorization"] = f"Bearer {github_token.strip()}"
+
+    clean_branch = (branch or "").strip()
+    param_attempts: List[Dict[str, Any]] = []
+    if clean_branch:
+        param_attempts.append({"status": "completed", "per_page": per_page, "branch": clean_branch})
+    param_attempts.append({"status": "completed", "per_page": per_page})
+
+    for params in param_attempts:
+        try:
+            response = httpx.get(api_url, params=params, headers=headers, timeout=timeout)
+            if response.status_code != 200:
+                logger.debug(
+                    "GitHub Actions history unavailable for %s (HTTP %s)",
+                    repo_slug,
+                    response.status_code,
+                )
+                return None
+
+            payload = response.json() if response.content else {}
+            runs = payload.get("workflow_runs") or []
+            meta = build_history_metadata_from_runs(repo_slug, runs)
+            if meta is not None:
+                return meta
+        except Exception as exc:
+            logger.debug("Failed fetching GitHub Actions history for %s: %s", repo_slug, exc)
+            return None
+
+    return None
 
 
 @dataclass
@@ -194,6 +316,7 @@ class CICDFeatureExtractor:
         git_analyzer_output: Dict[str, Any],
         repo_name: Optional[str] = None,
         metrics: Optional[Dict[str, Any]] = None,
+        historical_ci: Optional[HistoricalCIMetadata] = None,
     ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """
         Extract CI/CD prediction features from Git Analyzer output.
@@ -445,13 +568,17 @@ class CICDFeatureExtractor:
         # ---------------------------------------------------------
         rname = (
             repo_name
+            or (historical_ci.repo_name if historical_ci is not None else None)
             or git_data.get("project_name")
             or "unknown_project"
         )
 
-        hist_meta = self.history_tracker.get_historical_metrics(
-            rname
-        )
+        if historical_ci is not None:
+            hist_meta = historical_ci
+            hist_source = "github_actions"
+        else:
+            hist_meta = self.history_tracker.get_historical_metrics(rname)
+            hist_source = "local_tracker" if hist_meta.history_available else "default_zero"
 
         # ---------------------------------------------------------
         # 10. Build the exact feature dictionary expected by the model
@@ -483,6 +610,7 @@ class CICDFeatureExtractor:
         metadata = {
             "repo_name": rname,
             "historical_ci_available": hist_meta.history_available,
+            "historical_ci_source": hist_source,
             "historical_recorded_builds": hist_meta.total_recorded_builds,
             "warning": hist_meta.warning_message,
             "feature_extraction_warnings": warnings,

@@ -29,6 +29,9 @@ from ml.cicd_prediction.inference import (
 from ml.cicd_prediction.feature_extraction import (
     CICDFeatureExtractor,
     BuildHistoryTracker,
+    HistoricalCIMetadata,
+    fetch_github_actions_history,
+    parse_github_owner_repo,
 )
 
 __all__ = [
@@ -50,6 +53,9 @@ __all__ = [
     "predict_build_risk",
     "CICDFeatureExtractor",
     "BuildHistoryTracker",
+    "HistoricalCIMetadata",
+    "fetch_github_actions_history",
+    "parse_github_owner_repo",
 ]
 
 __version__ = "1.0.0"
